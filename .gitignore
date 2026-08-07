@@ -103,3 +103,6 @@ core
 # Profiling artifacts
 profile-report.txt
 profile-test-data.txt
+
+# Vendored third-party headers (fetched by scripts/fetch-*.sh at configure time)
+third_party/
