@@ -2070,7 +2070,17 @@ static void sdl3_record_frame(Sdl3BackendData *d, const char *path)
 // Each resize event pushes the hide deadline out, so the steady stream of
 // configure events a drag produces keeps the panel up and it disappears once
 // resizing stops (a one-shot TCODE_OVERLAY_HIDE timer, restarted per event).
-#define RESIZE_OVERLAY_HIDE_MS 600
+//
+// The delay follows human-interface guidance for transient status messages:
+// Material Design 3 auto-dismisses snackbars after 4-10 s, Windows keeps
+// notification banners up for 5 s by default, and accessibility guidance for
+// transient toasts starts around 5 s. A resize readout is repeated feedback
+// rather than a message the user must act on, so it uses the short end of
+// that range after the last configure event. A single event
+// (toggling full screen, snapping the window) gets the whole delay, so the
+// readout is still visible after the transition finishes; a drag keeps
+// re-arming the timer and hides it once the border has been released.
+#define RESIZE_OVERLAY_HIDE_MS 4000
 // Startup applies the window size before the event loop runs; those queued
 // resize events must not flash the overlay. Ignore overlay updates for this
 // long after the loop starts, which covers the initial sizing burst while
@@ -2128,7 +2138,8 @@ static void sdl3_resize_overlay_update(Sdl3BackendData *d)
     d->app->backend->panel_show(d->app->backend, PANEL_ID_RESIZE_OVERLAY,
                                 panel_col, panel_row, panel_cols, panel_rows,
                                 title, body, PORTTY_NOTIFY_INFO,
-                                PANEL_FLAG_NO_ACCENT | PANEL_FLAG_NO_CLOSE);
+                                PANEL_FLAG_NO_ACCENT | PANEL_FLAG_NO_CLOSE |
+                                    PANEL_FLAG_CENTER_TEXT);
 
     sdl3_arm_once(d, &d->resize_overlay_timer, RESIZE_OVERLAY_HIDE_MS,
                   TCODE_OVERLAY_HIDE);

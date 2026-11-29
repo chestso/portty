@@ -2177,32 +2177,53 @@ static void render_scene(RendererSdl3Data *data, TerminalBackend *term,
 // The renderer draws the panel; panel_active defaults false and the
 // panel draw is a no-op when inactive.
 
-// Build ANSI content for panel terminal with background color, title (bold),
-// and body text. Returns a heap buffer the caller frees; NULL on failure.
-static char *rend_sdl3_panel_build_ansi(const char *title, const char *body)
+// Display width of one panel line in cells. The line is measured with the
+// same cluster rules the embedded terminal uses to lay it out; invalid UTF-8
+// (never produced by the panel callers) falls back to one cell per byte so
+// the line still gets an indent rather than none.
+static int panel_line_width(const char *s)
+{
+    if (!s)
+        return 0;
+    int w = cfr_utf8_display_width(s, strlen(s));
+    return w < 0 ? (int)strlen(s) : w;
+}
+
+// Build ANSI content for a panel terminal with background color, title (bold),
+// and body text. With PANEL_FLAG_CENTER_TEXT each non-empty line is indented
+// so its cell width is centered in the panel's `term_cols` content grid.
+// Returns a heap buffer the caller frees; NULL on failure.
+static char *rend_sdl3_panel_build_ansi(const char *title, const char *body,
+                                        int term_cols, bool center)
 {
     const char *panel_bg = "\x1b[48;2;38;38;44m";
     const char *clear = "\x1b[2J\x1b[H";
-    const char *title_fmt = "%s\x1b[1m\x1b[38;2;236;236;241m%s\x1b[22m\x1b[39m";
-    const char *body_sep = "\r\n%s";
+    const char *title_fmt = "\x1b[1m\x1b[38;2;236;236;241m%s\x1b[22m\x1b[39m";
     const char *body_fmt = "\x1b[38;2;190;190;198m%s\x1b[39m";
+
+    int title_indent = center ? panel_line_indent(term_cols, panel_line_width(title)) : 0;
+    int body_indent = center ? panel_line_indent(term_cols, panel_line_width(body)) : 0;
 
     // Escape sequences + separators + NUL; generous headroom over the sum of
     // literal lengths so no per-snprintf truncation bookkeeping is needed.
-    size_t overhead = strlen(panel_bg) * 4 + strlen(clear) + strlen(title_fmt) +
-                      strlen(body_sep) + strlen(body_fmt) + 64;
-    size_t cap = overhead + (title ? strlen(title) : 0) + (body ? strlen(body) : 0) + 1;
+    // The indent bytes are counted separately (at most half a grid per line).
+    size_t overhead = strlen(panel_bg) + strlen(clear) + strlen(title_fmt) +
+                      strlen(body_fmt) + 64;
+    size_t cap = overhead + (title ? strlen(title) : 0) + (body ? strlen(body) : 0) +
+                 (size_t)title_indent + (size_t)body_indent + 1;
 
     char *buf = malloc(cap);
     if (!buf)
         return NULL;
-    int len = snprintf(buf, cap, "%s", clear);
+    int len = snprintf(buf, cap, "%s%s", clear, panel_bg);
     if (len < 0 || (size_t)len >= cap) {
         free(buf);
         return NULL;
     }
     if (title) {
-        int n = snprintf(buf + len, cap - (size_t)len, title_fmt, panel_bg, title);
+        for (int i = 0; i < title_indent; i++)
+            buf[len++] = ' ';
+        int n = snprintf(buf + len, cap - (size_t)len, title_fmt, title);
         if (n < 0 || (size_t)n >= cap - (size_t)len) {
             free(buf);
             return NULL;
@@ -2210,12 +2231,17 @@ static char *rend_sdl3_panel_build_ansi(const char *title, const char *body)
         len += n;
     }
     if (body) {
-        int n = snprintf(buf + len, cap - (size_t)len, title ? body_sep : "%s", panel_bg);
-        if (n < 0 || (size_t)n >= cap - (size_t)len) {
-            free(buf);
-            return NULL;
+        int n = 0;
+        if (title) {
+            n = snprintf(buf + len, cap - (size_t)len, "\r\n");
+            if (n < 0 || (size_t)n >= cap - (size_t)len) {
+                free(buf);
+                return NULL;
+            }
         }
         len += n;
+        for (int i = 0; i < body_indent; i++)
+            buf[len++] = ' ';
         n = snprintf(buf + len, cap - (size_t)len, body_fmt, body);
         if (n < 0 || (size_t)n >= cap - (size_t)len) {
             free(buf);
@@ -2224,7 +2250,7 @@ static char *rend_sdl3_panel_build_ansi(const char *title, const char *body)
         len += n;
     }
 
-    return strdup(buf);
+    return buf;
 }
 
 // Build terminal for a panel slot by rendering to texture
@@ -2364,8 +2390,11 @@ static void build_panel_terminal(RendererSdl3Data *data, int slot)
                               data->cell_width, data->cell_height))
         return;
 
-    // Feed ANSI content (bg color, bold title, body)
-    char *ansi = rend_sdl3_panel_build_ansi(ps->title, ps->body);
+    // Feed ANSI content (bg color, bold title, body), centered when the panel
+    // asks for it (the resize geometry readout does; notification and link
+    // panels keep their left-aligned layout with accent/close chrome).
+    char *ansi = rend_sdl3_panel_build_ansi(ps->title, ps->body, term_cols,
+                                            panel_center_text(ps->flags));
     if (!ansi)
         return;
     embedded_term_feed(&pr->et, ansi);

@@ -314,3 +314,12 @@ void panel_elide_front(const char *text, size_t max_bytes,
 
     snprintf(out, out_n, "%s%s", ellipsis, text + start);
 }
+
+int panel_line_indent(int term_cols, int line_cols)
+{
+    if (term_cols <= 0 || line_cols <= 0)
+        return 0;
+    if (line_cols >= term_cols)
+        return 0;
+    return (term_cols - line_cols) / 2;
+}

@@ -449,6 +449,25 @@ static void test_panel_elide_front(void)
     ASSERT_STR_EQ(out, "");
 }
 
+static void test_panel_line_indent(void)
+{
+    // A line that fills the content grid starts at column 0.
+    ASSERT_EQ(panel_line_indent(14, 14), 0);
+
+    // A shorter line is indented by half the leftover cells; an odd leftover
+    // leaves the extra cell on the right.
+    ASSERT_EQ(panel_line_indent(14, 8), 3);
+    ASSERT_EQ(panel_line_indent(14, 9), 2);
+
+    // A line wider than the grid (or a zero/negative grid width or line
+    // width) gets no indent, so it starts at column 0 and never wraps behind
+    // the border.
+    ASSERT_EQ(panel_line_indent(14, 20), 0);
+    ASSERT_EQ(panel_line_indent(0, 5), 0);
+    ASSERT_EQ(panel_line_indent(10, 0), 0);
+    ASSERT_EQ(panel_line_indent(10, -3), 0);
+}
+
 int main(void)
 {
     RUN_TEST(test_panel_init);
@@ -474,6 +493,7 @@ int main(void)
     RUN_TEST(test_panel_set_cell_size_same_is_noop);
     RUN_TEST(test_panel_notify_rect);
     RUN_TEST(test_panel_elide_front);
+    RUN_TEST(test_panel_line_indent);
 
     TEST_SUMMARY();
 }

@@ -19,8 +19,9 @@
 #define PANEL_ID_NOTIFY         -3 // transient status message (state dump result, errors)
 
 // Panel decoration flags (bitwise OR)
-#define PANEL_FLAG_NO_ACCENT 0x01
-#define PANEL_FLAG_NO_CLOSE  0x02
+#define PANEL_FLAG_NO_ACCENT   0x01
+#define PANEL_FLAG_NO_CLOSE    0x02
+#define PANEL_FLAG_CENTER_TEXT 0x04 // center each title/body line in the content grid
 
 // Cell-based layout constants (all measurements in cells)
 #define PANEL_CELL_PAD_LEFT   1
@@ -124,6 +125,11 @@ PanelRect panel_notify_rect(int term_cols, int term_rows, int content_cols);
 void panel_elide_front(const char *text, size_t max_bytes,
                        char *out, size_t out_n);
 
+// Leading indent (in cells) that centers a line `line_cols` cells wide in a
+// panel content grid `term_cols` cells wide. 0 when the line already fills
+// or overflows the grid (it must start at column 0 so it does not wrap).
+int panel_line_indent(int term_cols, int line_cols);
+
 void panel_pixel_to_grid(int cell_w, int cell_h,
                          int px, int py, int *col, int *row);
 
@@ -177,6 +183,12 @@ static inline bool panel_show_accent(unsigned int flags)
 static inline bool panel_show_close(unsigned int flags)
 {
     return (flags & PANEL_FLAG_NO_CLOSE) == 0;
+}
+
+// Helper: check if panel lines should be centered
+static inline bool panel_center_text(unsigned int flags)
+{
+    return (flags & PANEL_FLAG_CENTER_TEXT) != 0;
 }
 
 #endif
