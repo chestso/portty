@@ -46,8 +46,26 @@ jobs:
             libgl-dev \
             libncurses-dev \
             libsdl3-dev \
-            libthorvg-dev \
+            meson \
+            ninja-build \
             curl
+
+      # Ubuntu 26.04 has no ThorVG package (the source only lands in the
+      # archive with 26.10), and Lottie rasterization needs thorvg-1 >= 1.0.
+      # Build the pinned upstream release here so the Linux job compiles and
+      # tests Lottie like macOS (Homebrew) and Windows (MSYS2) do, instead of
+      # configure quietly turning it off.
+      - name: Build & install ThorVG
+        run: |
+          git clone --depth 1 --branch v1.0.6 https://github.com/thorvg/thorvg.git
+          meson setup thorvg/build thorvg \
+            --prefix=/usr/local \
+            -Dbindings=capi \
+            -Dtests=false
+          ninja -C thorvg/build
+          sudo ninja -C thorvg/build install
+          sudo ldconfig
+          pkg-config --modversion thorvg-1
 
       - name: Build & install coffer
         working-directory: coffer
