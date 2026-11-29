@@ -61,7 +61,7 @@ Currently ships with coffer (terminal), SDL3 (renderer/platform), FreeType/HarfB
 - Blinking text (SGR 5) is parsed but deliberately not rendered — widely considered an accessibility hazard and visual distraction in modern terminals
 - Nerd Fonts v2 to v3 codepoint translation, with icons rendered inline alongside text
 - Notification panel — a full-width top panel for notification text (e.g. disallowed-URL-scheme warnings on Ctrl+click) that hides on its own timer; script-created panels can carry a close button and keep their caller-chosen geometry
-- Visual bell — BEL shows a notification panel (`Bell` plus the window title) for two seconds; there is no audible bell, and `bell` selects `always` (default), `unfocused`, or `none`
+- Visual bell — BEL shows a notification panel (`Bell` plus the window title) for two seconds; there is no audible bell, and `bell` selects `unfocused` (default), `always`, or `none`
 - Resize geometry overlay — while the window is resized, a centered panel reports the grid geometry (cols x rows) and cell size in pixels in centered lines, and lingers for four seconds after the last resize (the short end of the 4–10 s transient-notification guidance in Material 3, Windows and accessibility HIGs)
 - Scrollback navigation with mouse wheel and Ctrl+Shift+PageUp/Down (page) / Ctrl+Shift+Up/Down (line)
 - Selection drag autoscroll — extending a selection drag past the viewport edge scrolls the view and grows the selection at ~30 Hz
@@ -465,7 +465,7 @@ scrollback = 1000
 shell = /bin/bash
 text_composition_strategy = kitty
 dim_opacity = 0.6
-bell = always
+bell = unfocused
 ambiguous_wide = false
 borderless = false
 foreground = #f8f8f2
@@ -496,7 +496,7 @@ RIS return to the configured values.
 | `shell`                     | Shell path (optionally with args)                     | `$SHELL`/`COMSPEC`             | Default shell when no `--` args given (e.g. `/bin/bash --norc`); falls back to `$SHELL` then `/bin/sh` on Unix, `$COMSPEC` then `cmd.exe` on Windows |
 | `text_composition_strategy` | `kitty`, `neutral`/`correct`, or `<gamma> <contrast>` | `neutral`                      | Glyph-weight curve on top of linear-light blending, luminance-aware on the GPU renderer (`kitty` = gamma 1.7 / contrast 30)                          |
 | `dim_opacity`               | Number `0.0`–`1.0`                                    | `0.6`                          | Opacity of SGR 2 (dim/faint) foreground text: `0` blends fully into the cell background, `1` leaves dim text at full intensity                       |
-| `bell`                      | `always`, `unfocused`, `none`                         | `always`                       | When BEL shows the visual bell: on every beep, only while the window lacks focus, or never                                                           |
+| `bell`                      | `always`, `unfocused`, `none`                         | `unfocused`                    | When BEL shows the visual bell: on every beep, only while the window lacks focus, or never                                                           |
 | `ambiguous_wide`            | `true`/`false`                                        | `false`                        | Render East Asian Ambiguous-width characters as 2 cells (opt-in; matches xterm `cjk` locale behavior)                                                |
 | `borderless`                | `true`/`false`                                        | `false`                        | Disable window decorations (title bar and borders) at startup (equivalent to `--borderless`)                                                         |
 | `dump_dir`                  | Directory path                                        | `$XDG_STATE_HOME/portty/dumps` | Directory for `Ctrl+Shift+F7` terminal-state dumps (Windows: `%LOCALAPPDATA%\portty\dumps`; also `$PORTTY_DUMP_DIR`)                                 |

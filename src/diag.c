@@ -419,7 +419,7 @@ char *diag_build_report(const DiagSources *s)
         kvf(&sb, "text composition", "gamma %.2f, contrast %.1f", (double)s->text_gamma,
             (double)s->text_contrast);
     kvf(&sb, "dim opacity", "%.2f", (double)s->dim_opacity);
-    kv(&sb, "bell", s->bell ? s->bell : "always");
+    kv(&sb, "bell", s->bell ? s->bell : "unfocused");
     kv(&sb, "word chars", or_unset(s->word_chars));
     kvf(&sb, "cursor", "%s, %s", cursor_shape_name(s->cursor_shape),
         s->cursor_blink ? "blinking" : "steady");

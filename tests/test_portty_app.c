@@ -425,6 +425,12 @@ static void test_bell_notifies_panel(void)
     ASSERT_EQ(g_state.notification_flags, 0u);
     ASSERT_TRUE(g_state.notify_ttl_ms > 0);
 
+    // With no config the default is `unfocused`: a focused window stays quiet.
+    g_state.notify_called = false;
+    g_state.focused = true;
+    portty_app_bell(&app);
+    ASSERT_FALSE(g_state.notify_called);
+
     // A NULL app must be inert.
     g_state.notify_called = false;
     portty_app_bell(NULL);

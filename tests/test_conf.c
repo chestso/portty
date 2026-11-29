@@ -363,13 +363,13 @@ static void test_all_hinting_modes(void)
     }
 }
 
-/* BEL presentation. Unset means `always`; an unknown value leaves the
+/* BEL presentation. Unset means `unfocused`; an unknown value leaves the
  * previous setting alone. */
 static void test_bell_modes(void)
 {
     PorttyConf conf;
     portty_conf_init(&conf);
-    ASSERT_EQ(conf.bell, PORTTY_BELL_ALWAYS);
+    ASSERT_EQ(conf.bell, PORTTY_BELL_UNFOCUSED);
     portty_conf_free(&conf);
 
     const char *modes[] = { "always", "unfocused", "none" };
@@ -397,7 +397,7 @@ static void test_bell_modes(void)
     ASSERT_NOT_NULL(path);
     portty_conf_init(&conf);
     ASSERT_TRUE(portty_conf_load_path(&conf, path));
-    ASSERT_EQ(conf.bell, PORTTY_BELL_ALWAYS);
+    ASSERT_EQ(conf.bell, PORTTY_BELL_UNFOCUSED);
     portty_conf_free(&conf);
     cleanup_tmp(path);
 }

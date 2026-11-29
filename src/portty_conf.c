@@ -196,7 +196,7 @@ void portty_conf_init(PorttyConf *conf)
     conf->text_gamma = -1.0f;
     conf->text_contrast = -1.0f;
     conf->dim_opacity = -1.0f;
-    conf->bell = PORTTY_BELL_ALWAYS;
+    conf->bell = PORTTY_BELL_UNFOCUSED;
     conf->shell = NULL;
     conf->dump_dir = NULL;
     conf->source_path = NULL;

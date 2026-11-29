@@ -494,18 +494,18 @@ static void app_notify_dump_result(PorttyApp *app, const PorttyDumpResult *res)
  * for two seconds. The window title is the detail line — the only context
  * portty has about who rang.
  *
- * `bell` in the config decides when it shows: `always` (default), `unfocused`
- * (only when the window lacks focus, for people who find a flash while typing
- * distracting), or `none`. There is one panel slot, so a bell that arrives
- * while a notification panel is already up is dropped rather than restacking
- * it — a program ringing in a loop cannot pin the panel there. */
+ * `bell` in the config decides when it shows: `unfocused` (default, only
+ * when the window lacks focus, for people who find a flash while typing
+ * distracting), `always`, or `none`. There is one panel slot, so a bell that
+ * arrives while a notification panel is already up is dropped rather than
+ * restacking it — a program ringing in a loop cannot pin the panel there. */
 void portty_app_bell(void *user_data)
 {
     PorttyApp *app = (PorttyApp *)user_data;
     if (!app || !app->backend)
         return;
 
-    PorttyBellMode mode = app->conf ? app->conf->bell : PORTTY_BELL_ALWAYS;
+    PorttyBellMode mode = app->conf ? app->conf->bell : PORTTY_BELL_UNFOCUSED;
     if (mode == PORTTY_BELL_NONE)
         return;
     if (mode == PORTTY_BELL_UNFOCUSED && app->backend->has_focus &&
@@ -1168,7 +1168,7 @@ void portty_app_show_diagnostics(PorttyApp *app)
         .text_gamma = portty_text_gamma,
         .text_contrast = portty_text_contrast,
         .dim_opacity = portty_dim_opacity,
-        .bell = c ? portty_bell_mode_name(c->bell) : "always",
+        .bell = c ? portty_bell_mode_name(c->bell) : "unfocused",
         .word_chars = c ? c->word_chars : NULL,
         .cursor_shape = terminal_get_cursor_shape(app->term),
         .cursor_blink = terminal_get_cursor_blink(app->term),
