@@ -45,6 +45,15 @@ typedef struct PorttyApp
     bool cursor_visible;
     int hovered_panel_id; // panel whose close button is hovered (0 = none)
 
+    // Last pointer position (device pixels) and whether the pointer is over
+    // the grid. Terminal output can rewrite the cells under the pointer, so
+    // the hover is re-resolved after output at this position — the one the
+    // hover was last resolved at, which is also what the script harness's
+    // synthetic mouse moves set.
+    int hover_x;
+    int hover_y;
+    bool hover_inside;
+
     // Kitty keyboard protocol recovery. `kb_flags_seen` is the flag mask
     // last observed in the terminal, `kb_flags_owner_pgrp` the foreground
     // process group that was in the foreground when those flags appeared.
@@ -111,6 +120,9 @@ bool portty_app_handle_display_scale_changed(PorttyApp *app, int pixel_w, int pi
 void portty_app_handle_mouse_leave(PorttyApp *app, int px, int py);
 void portty_app_handle_mouse_enter(PorttyApp *app);
 bool portty_app_revalidate_hover(PorttyApp *app, int px, int py);
+// Re-resolve the hover after terminal output: the cells under the pointer may
+// have changed. Uses the position recorded by the last mouse event.
+bool portty_app_revalidate_hover_after_output(PorttyApp *app);
 void portty_app_clear_hover(PorttyApp *app);
 void portty_app_handle_autoscroll_tick(PorttyApp *app);
 void portty_app_feed_terminal(void *app, const char *data, size_t len);

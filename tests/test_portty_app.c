@@ -40,6 +40,8 @@ typedef struct
     const char *working_dir;
     // Hover tracking
     bool panel_show_called;
+    int panel_show_id;
+    char panel_show_body[256];
     bool panel_hide_called;
     int panel_hide_id;
     bool set_cursor_called;
@@ -100,6 +102,25 @@ static void backend_set_working_dir(PorttyBackend *self, const char *dir)
 {
     (void)self;
     g_state.working_dir = dir;
+}
+
+static void backend_panel_show(PorttyBackend *self, int id, int col, int row,
+                               int cols, int rows, const char *title,
+                               const char *body, PorttyPanelLevel level,
+                               unsigned int flags)
+{
+    (void)self;
+    (void)col;
+    (void)row;
+    (void)cols;
+    (void)rows;
+    (void)title;
+    (void)level;
+    (void)flags;
+    g_state.panel_show_called = true;
+    g_state.panel_show_id = id;
+    snprintf(g_state.panel_show_body, sizeof(g_state.panel_show_body), "%s",
+             body ? body : "");
 }
 
 static void backend_panel_hide(PorttyBackend *self, int id)
@@ -228,6 +249,7 @@ static void reset_state(void)
         .resume_pty = backend_resume_pty,
         .clipboard_set = backend_clipboard_set,
         .set_working_dir = backend_set_working_dir,
+        .panel_show = backend_panel_show,
         .panel_hide = backend_panel_hide,
         .panel_hit_test = backend_panel_hit_test,
         .panel_set_hover = backend_panel_set_hover,
@@ -332,7 +354,7 @@ static void test_clear_hover_when_active(void)
     ASSERT_EQ(g_state.set_cursor_shape, PORTTY_CURSOR_TEXT);
 }
 
-static void test_clear_hover_noop_when_no_hover(void)
+static void test_clear_hover_always_resets_cursor(void)
 {
     reset_state();
     TerminalBackend term = { 0 };
@@ -342,7 +364,176 @@ static void test_clear_hover_noop_when_no_hover(void)
 
     ASSERT_EQ(terminal_hovered_hyperlink(&term), 0);
     ASSERT_TRUE(g_state.panel_hide_called);
+    // The key being zero does not mean the cursor is text: it can be zero
+    // because something else cleared it. The backend caches the shape, so
+    // restoring it unconditionally costs nothing and can never leave the
+    // pointer cursor stuck.
+    ASSERT_TRUE(g_state.set_cursor_called);
+    ASSERT_EQ(g_state.set_cursor_shape, PORTTY_CURSOR_TEXT);
+}
+
+static TerminalBackend *create_key_mock_term(void);
+static void destroy_key_mock_term(TerminalBackend *term);
+
+/* The pointer sits on an OSC-8 link; terminal output repaints the row without
+ * scrolling. The revalidation after output must take the hint panel down and
+ * restore the text cursor, not just zero a key. */
+static void test_output_revalidation_clears_stale_hint(void)
+{
+    reset_state();
+    TerminalBackend *term = create_key_mock_term();
+    ASSERT_NOT_NULL(term);
+    PorttyApp app = { .term = term, .backend = &g_stub_backend };
+
+    static const char link[] =
+        "\x1b]8;;https://example.com/x\x1b\\LINK\x1b]8;;\x1b\\";
+    terminal_process_input(term, link, strlen(link));
+    portty_app_handle_mouse(&app, 5, 3, 0, false, 0, 0);
+    ASSERT_TRUE(terminal_hovered_hyperlink(term) != 0);
+    ASSERT_TRUE(g_state.panel_show_called);
+    ASSERT_EQ(g_state.panel_show_id, PANEL_ID_LINK_HINT);
+    ASSERT_STR_EQ(g_state.panel_show_body, "https://example.com/x");
+    ASSERT_EQ(g_state.set_cursor_shape, PORTTY_CURSOR_POINTER);
+
+    // Output clears the row in place (no scrollback push).
+    static const char plain[] = "\x1b[H\x1b[2Kplain";
+    g_state.panel_hide_called = false;
+    g_state.set_cursor_called = false;
+    terminal_process_input(term, plain, strlen(plain));
+    ASSERT_TRUE(portty_app_revalidate_hover_after_output(&app));
+
+    ASSERT_EQ(terminal_hovered_hyperlink(term), (uint64_t)0);
+    ASSERT_TRUE(g_state.panel_hide_called);
+    ASSERT_EQ(g_state.panel_hide_id, PANEL_ID_LINK_HINT);
+    ASSERT_TRUE(g_state.set_cursor_called);
+    ASSERT_EQ(g_state.set_cursor_shape, PORTTY_CURSOR_TEXT);
+
+    // A second pass at the same (link-free) position changes nothing.
+    g_state.panel_hide_called = false;
+    g_state.set_cursor_called = false;
+    ASSERT_FALSE(portty_app_revalidate_hover_after_output(&app));
+    ASSERT_FALSE(g_state.panel_hide_called);
     ASSERT_FALSE(g_state.set_cursor_called);
+
+    destroy_key_mock_term(term);
+}
+
+/* Output pushes the link into scrollback: the backend clears the hover in the
+ * same pass. The cursor reset must not depend on the key still being set —
+ * terminal_process_input() used to zero it, leaving the pointer cursor on. */
+static void test_clear_hover_after_scrolling_output(void)
+{
+    reset_state();
+    TerminalBackend *term = create_key_mock_term();
+    ASSERT_NOT_NULL(term);
+    PorttyApp app = { .term = term, .backend = &g_stub_backend };
+
+    static const char link[] =
+        "\x1b]8;;https://example.com/x\x1b\\LINK\x1b]8;;\x1b\\";
+    terminal_process_input(term, link, strlen(link));
+    portty_app_handle_mouse(&app, 5, 3, 0, false, 0, 0);
+    ASSERT_TRUE(terminal_hovered_hyperlink(term) != 0);
+    ASSERT_EQ(g_state.set_cursor_shape, PORTTY_CURSOR_POINTER);
+
+    // Scrolling output (the link moves out from under the pointer).
+    for (int i = 0; i < 30; i++)
+        terminal_process_input(term, "line\r\n", 6);
+
+    g_state.panel_hide_called = false;
+    g_state.set_cursor_called = false;
+    portty_app_clear_hover(&app);
+    ASSERT_EQ(terminal_hovered_hyperlink(term), (uint64_t)0);
+    ASSERT_TRUE(g_state.panel_hide_called);
+    ASSERT_TRUE(g_state.set_cursor_called);
+    ASSERT_EQ(g_state.set_cursor_shape, PORTTY_CURSOR_TEXT);
+
+    destroy_key_mock_term(term);
+}
+
+/* The script harness feeds output straight into the terminal: it has to take
+ * the same post-output hover step as the PTY path. */
+static void test_feed_terminal_revalidates_after_output(void)
+{
+    reset_state();
+    TerminalBackend *term = create_key_mock_term();
+    ASSERT_NOT_NULL(term);
+    PorttyApp app = { .term = term, .backend = &g_stub_backend };
+
+    static const char link[] =
+        "\x1b]8;;https://example.com/x\x1b\\LINK\x1b]8;;\x1b\\";
+    portty_app_feed_terminal(&app, link, strlen(link));
+    portty_app_handle_mouse(&app, 5, 3, 0, false, 0, 0);
+    ASSERT_TRUE(terminal_hovered_hyperlink(term) != 0);
+
+    static const char plain[] = "\x1b[H\x1b[2Kplain";
+    g_state.panel_hide_called = false;
+    g_state.set_cursor_called = false;
+    portty_app_feed_terminal(&app, plain, strlen(plain));
+
+    ASSERT_EQ(terminal_hovered_hyperlink(term), (uint64_t)0);
+    ASSERT_TRUE(g_state.panel_hide_called);
+    ASSERT_TRUE(g_state.set_cursor_called);
+    ASSERT_EQ(g_state.set_cursor_shape, PORTTY_CURSOR_TEXT);
+
+    destroy_key_mock_term(term);
+}
+
+/* A resize changes the cell size, so the row the hint sits on and the cell
+ * under the pointer are both stale. */
+static void test_resize_clears_link_hover(void)
+{
+    reset_state();
+    TerminalBackend *term = create_key_mock_term();
+    ASSERT_NOT_NULL(term);
+    PorttyApp app = { .term = term, .backend = &g_stub_backend };
+
+    static const char link[] =
+        "\x1b]8;;https://example.com/x\x1b\\LINK\x1b]8;;\x1b\\";
+    terminal_process_input(term, link, strlen(link));
+    portty_app_handle_mouse(&app, 5, 3, 0, false, 0, 0);
+    ASSERT_TRUE(terminal_hovered_hyperlink(term) != 0);
+
+    g_state.panel_hide_called = false;
+    g_state.set_cursor_called = false;
+    portty_app_handle_resize(&app, 800, 480);
+
+    ASSERT_EQ(terminal_hovered_hyperlink(term), (uint64_t)0);
+    ASSERT_TRUE(g_state.panel_hide_called);
+    ASSERT_TRUE(g_state.set_cursor_called);
+    ASSERT_EQ(g_state.set_cursor_shape, PORTTY_CURSOR_TEXT);
+
+    destroy_key_mock_term(term);
+}
+
+/* A child that enables mouse tracking owns the mouse: a hint resolved before
+ * that must not keep following the pointer. */
+static void test_mouse_mode_clears_link_hover(void)
+{
+    reset_state();
+    TerminalBackend *term = create_key_mock_term();
+    ASSERT_NOT_NULL(term);
+    PorttyApp app = { .term = term, .backend = &g_stub_backend };
+
+    static const char link[] =
+        "\x1b]8;;https://example.com/x\x1b\\LINK\x1b]8;;\x1b\\";
+    terminal_process_input(term, link, strlen(link));
+    portty_app_handle_mouse(&app, 5, 3, 0, false, 0, 0);
+    ASSERT_TRUE(terminal_hovered_hyperlink(term) != 0);
+
+    // The child turns on "any-event" mouse reporting.
+    static const char tracking[] = "\x1b[?1003h";
+    terminal_process_input(term, tracking, strlen(tracking));
+
+    g_state.panel_hide_called = false;
+    g_state.set_cursor_called = false;
+    ASSERT_TRUE(portty_app_revalidate_hover_after_output(&app));
+
+    ASSERT_EQ(terminal_hovered_hyperlink(term), (uint64_t)0);
+    ASSERT_TRUE(g_state.panel_hide_called);
+    ASSERT_TRUE(g_state.set_cursor_called);
+    ASSERT_EQ(g_state.set_cursor_shape, PORTTY_CURSOR_TEXT);
+
+    destroy_key_mock_term(term);
 }
 
 static void test_clear_hover_null_safety(void)
@@ -971,7 +1162,12 @@ int main(int argc, char *argv[])
     RUN_TEST(test_bell_does_not_restack_message);
     RUN_TEST(test_term_output_to_pty_writes);
     RUN_TEST(test_clear_hover_when_active);
-    RUN_TEST(test_clear_hover_noop_when_no_hover);
+    RUN_TEST(test_clear_hover_always_resets_cursor);
+    RUN_TEST(test_output_revalidation_clears_stale_hint);
+    RUN_TEST(test_clear_hover_after_scrolling_output);
+    RUN_TEST(test_feed_terminal_revalidates_after_output);
+    RUN_TEST(test_resize_clears_link_hover);
+    RUN_TEST(test_mouse_mode_clears_link_hover);
     RUN_TEST(test_clear_hover_null_safety);
     RUN_TEST(test_clear_then_revalidate_no_link);
     RUN_TEST(test_panel_hover_on_motion);

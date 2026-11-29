@@ -3131,16 +3131,13 @@ static int sdl3_run(PorttyBackend *self)
         // Re-resolve OSC-8 hover after PTY output. If the terminal content
         // scrolled (rows pushed to scrollback), the link under the cursor may
         // have moved, so clear first then re-resolve to avoid stale hover.
+        // Otherwise the app re-resolves at the position the pointer was last
+        // seen at — the hint panel and the pointer cursor are derived from the
+        // hover state, so letting them go stale is a visible bug.
         if (pty_processed) {
-            int px = -1, py = -1;
-            if (SDL_GetMouseFocus() == d->window) {
-                float mx, my;
-                SDL_GetMouseState(&mx, &my);
-                sdl3_scale_mouse_coords(d, mx, my, &px, &py);
-            }
             if (pty_scrolled) {
                 portty_app_clear_hover(d->app);
-            } else if (portty_app_revalidate_hover(d->app, px, py)) {
+            } else if (portty_app_revalidate_hover_after_output(d->app)) {
                 terminal_mark_dirty(term);
             }
         }

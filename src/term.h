@@ -157,8 +157,12 @@ struct TerminalBackend
     const char *exe_path;
 
     // Active OSC-8 hyperlink under the mouse (0 = none). The URI-derived
-    // key is stable across rows, pages and screens. Cleared on PTY output
-    // and resize.
+    // key is stable across rows, pages and screens. This is the app's UI
+    // state — the hint panel and the pointer cursor are derived from it —
+    // so the application owns it: it re-resolves the key after terminal
+    // output rewrites the cells under the pointer, and clears it through
+    // portty_app_clear_hover() when the hover ends. The terminal core never
+    // clears it behind the app's back (that would desync panel and cursor).
     uint64_t hovered_hyperlink_key;
 
     // Backend function pointers
@@ -362,7 +366,9 @@ bool terminal_hyperlink_is_safe(const char *uri);
 
 /* Hover state for the OSC-8 link currently under the mouse. Keys are
  * URI-derived and stable across rows, pages and screens. Setting the same
- * key is a no-op. */
+ * key is a no-op. The application owns the state (see the field comment in
+ * TerminalBackend): PTY input and resize leave it alone, so the hint panel
+ * and the pointer cursor stay in sync with it. */
 void terminal_set_hovered_hyperlink(TerminalBackend *term, uint64_t key);
 uint64_t terminal_hovered_hyperlink(const TerminalBackend *term);
 

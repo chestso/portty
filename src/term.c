@@ -32,7 +32,6 @@ void terminal_resize(TerminalBackend *term, int width, int height)
 {
     if (!term || !term->resize)
         return;
-    term->hovered_hyperlink_key = 0;
     term->resize(term, width, height);
 }
 
@@ -47,9 +46,6 @@ int terminal_process_input(TerminalBackend *term, const char *input, size_t len)
 {
     if (!term || !term->process_input)
         return -1;
-    /* PTY output may rewrite the cell under the mouse. The next motion
-     * event will re-resolve. */
-    term->hovered_hyperlink_key = 0;
     return term->process_input(term, input, len);
 }
 

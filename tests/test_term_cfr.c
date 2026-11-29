@@ -619,8 +619,11 @@ static void test_hyperlink_safety(void)
     ASSERT_FALSE(terminal_hyperlink_is_safe(NULL));
 }
 
-/* Hover state setter/getter is a plain field on TerminalBackend. PTY input
- * and resize must clear it (next mouse motion re-resolves). */
+/* Hover state setter/getter is a plain field on TerminalBackend, owned by the
+ * application: the hint panel and the pointer cursor are derived from it, so
+ * only portty_app_clear_hover() may clear it. PTY input and resize must leave
+ * it alone — clearing it here used to leave the panel up and the pointer
+ * cursor stuck, because the app could no longer see the key had changed. */
 static void test_hyperlink_hover_state(void)
 {
     TerminalBackend t = terminal_backend_cfr;
@@ -637,11 +640,13 @@ static void test_hyperlink_hover_state(void)
     terminal_set_hovered_hyperlink(&t, UINT64_C(0x123456789abcdef0));
     ASSERT_EQ(terminal_hovered_hyperlink(&t), UINT64_C(0x123456789abcdef0));
 
-    feed(&t, "x"); /* PTY output clears hover */
-    ASSERT_EQ(terminal_hovered_hyperlink(&t), UINT64_C(0));
+    feed(&t, "x"); /* the engine does not touch the app's hover state */
+    ASSERT_EQ(terminal_hovered_hyperlink(&t), UINT64_C(0x123456789abcdef0));
 
-    terminal_set_hovered_hyperlink(&t, 9);
     terminal_resize(&t, 30, 4);
+    ASSERT_EQ(terminal_hovered_hyperlink(&t), UINT64_C(0x123456789abcdef0));
+
+    terminal_set_hovered_hyperlink(&t, 0); /* the app tears it down */
     ASSERT_EQ(terminal_hovered_hyperlink(&t), UINT64_C(0));
 
     terminal_destroy(&t);

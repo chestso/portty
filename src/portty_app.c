@@ -293,6 +293,7 @@ void portty_app_handle_autoscroll_tick(PorttyApp *app)
 void portty_app_handle_mouse_leave(PorttyApp *app, int pixel_x, int pixel_y)
 {
     app->pointer_outside = true;
+    app->hover_inside = false;
 
     if (!app->drag_in_progress)
         return;
@@ -321,6 +322,7 @@ void portty_app_handle_mouse_leave(PorttyApp *app, int pixel_x, int pixel_y)
 void portty_app_handle_mouse_enter(PorttyApp *app)
 {
     app->pointer_outside = false;
+    app->hover_inside = true;
     portty_app_set_autoscroll(app, false);
 }
 
@@ -393,6 +395,18 @@ static bool resolve_link_hover(PorttyApp *app, int px, int py)
     return true;
 }
 
+// Drop the link hover — the hint panel, the key it was resolved from and the
+// pointer cursor are one piece of state, so they are cleared together. The
+// cursor is restored unconditionally: the backend caches the shape, so this is
+// free when it already is the text cursor, and it cannot be skipped because
+// the key was cleared somewhere else.
+static void clear_link_hover(PorttyApp *app)
+{
+    terminal_set_hovered_hyperlink(app->term, 0);
+    app->backend->panel_hide(app->backend, PANEL_ID_LINK_HINT);
+    app->backend->set_cursor(app->backend, PORTTY_CURSOR_TEXT);
+}
+
 // Resolve which panel's close button (if any) is under a pixel position and
 // update close-button hover highlighting. Returns true if the hover state
 // changed (caller should trigger a redraw).
@@ -416,25 +430,44 @@ static bool resolve_panel_hover(PorttyApp *app, int px, int py)
 
 bool portty_app_revalidate_hover(PorttyApp *app, int px, int py)
 {
+    app->hover_inside = px >= 0;
+    if (px >= 0) {
+        app->hover_x = px;
+        app->hover_y = py;
+    }
+
     bool changed = resolve_panel_hover(app, px, py);
     if (pager_active(app->pager))
         return changed;
-    if (terminal_get_mouse_mode(app->term) != 0)
+    if (terminal_get_mouse_mode(app->term) != 0) {
+        // The child owns the mouse: no link hint may stick to the pointer.
+        if (terminal_hovered_hyperlink(app->term) != 0) {
+            clear_link_hover(app);
+            changed = true;
+        }
         return changed;
+    }
     if (resolve_link_hover(app, px, py))
         changed = true;
     return changed;
+}
+
+// Terminal output may rewrite the cells under the pointer. Re-resolve the
+// hover at the position the pointer was last seen at; with the pointer outside
+// the grid that resolves to "no link".
+bool portty_app_revalidate_hover_after_output(PorttyApp *app)
+{
+    if (!app)
+        return false;
+    return portty_app_revalidate_hover(app, app->hover_inside ? app->hover_x : -1,
+                                       app->hover_inside ? app->hover_y : -1);
 }
 
 void portty_app_clear_hover(PorttyApp *app)
 {
     if (!app || !app->term || !app->backend)
         return;
-    bool was_hovering = terminal_hovered_hyperlink(app->term) != 0;
-    terminal_set_hovered_hyperlink(app->term, 0);
-    app->backend->panel_hide(app->backend, PANEL_ID_LINK_HINT);
-    if (was_hovering)
-        app->backend->set_cursor(app->backend, PORTTY_CURSOR_TEXT);
+    clear_link_hover(app);
     if (app->hovered_panel_id != 0) {
         if (app->backend->panel_set_hover)
             app->backend->panel_set_hover(app->backend, app->hovered_panel_id, false);
@@ -585,6 +618,8 @@ static void portty_app_full_reset(PorttyApp *app)
 
     terminal_reset(app->term);
     terminal_selection_clear(app->term);
+    // The screen is gone, so is the link the hint was showing.
+    portty_app_clear_hover(app);
 
     bool modes_restored = false;
     if (app->pty)
@@ -811,6 +846,9 @@ KeyboardResult portty_app_handle_text(PorttyApp *app, const char *text)
 
 void portty_app_handle_resize(PorttyApp *app, int pixel_w, int pixel_h)
 {
+    // The cell size moved, so the pixel-to-cell mapping did too: the row the
+    // hint is anchored to no longer holds the link under the pointer.
+    portty_app_clear_hover(app);
     terminal_selection_clear(app->term);
     app->backend->resize(app->backend, pixel_w, pixel_h);
 
@@ -890,6 +928,10 @@ void portty_app_handle_scroll(PorttyApp *app, int delta)
 bool portty_app_handle_mouse(PorttyApp *app, int pixel_x, int pixel_y,
                              int button, bool pressed, int clicks, int mod)
 {
+    app->hover_x = pixel_x;
+    app->hover_y = pixel_y;
+    app->hover_inside = true;
+
     if (pager_active(app->pager))
         return pager_mouse(app->pager, pixel_x, pixel_y, button, pressed, clicks, mod);
 
@@ -948,7 +990,8 @@ bool portty_app_handle_mouse(PorttyApp *app, int pixel_x, int pixel_y,
             }
         }
     } else {
-        app->backend->panel_hide(app->backend, PANEL_ID_LINK_HINT);
+        // The child owns the mouse; a hint resolved before it did must go.
+        clear_link_hover(app);
     }
 
     bool in_altscreen = terminal_is_altscreen(app->term);
@@ -1111,6 +1154,8 @@ void portty_app_feed_terminal(void *app_ptr, const char *data, size_t len)
     terminal_flush_damage(app->term);
     if (pushed > 0)
         portty_app_clear_hover(app);
+    else if (portty_app_revalidate_hover_after_output(app))
+        terminal_mark_dirty(app->term);
 }
 
 void portty_app_handle_pty_closed(PorttyApp *app)
@@ -1209,6 +1254,10 @@ void portty_app_show_diagnostics(PorttyApp *app)
     if (!report)
         return;
 
+    // The pager takes over the hint channel and hides the link-hint panel;
+    // forget the hover too, or the hint will not come back for the same link
+    // once the pager closes.
+    portty_app_clear_hover(app);
     if (cols > 0 && rows > 0 && app->pager)
         pager_open(app->pager, report, cols, rows);
     free(report);
