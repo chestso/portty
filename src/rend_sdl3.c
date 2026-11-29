@@ -2306,12 +2306,12 @@ static void render_panels_into_linear(RendererSdl3Data *data)
         if (panel_show_accent(ps->flags)) {
             uint8_t ar, ag, ab;
             switch (ps->level) {
-            case PORTTY_NOTIFY_ERROR:
+            case PORTTY_PANEL_LEVEL_ERROR:
                 ar = 235; /* Sriracha */
                 ag = 66;
                 ab = 104;
                 break;
-            case PORTTY_NOTIFY_WARNING:
+            case PORTTY_PANEL_LEVEL_WARNING:
                 ar = 245; /* Mustard */
                 ag = 239;
                 ab = 52;
@@ -2699,7 +2699,7 @@ TerminalBackend *rend_sdl3_get_overlay(RendererSdl3Data *data)
 }
 
 void rend_sdl3_panel_show(RendererSdl3Data *data, int id, int col, int row, int cols, int rows,
-                          const char *title, const char *body, PorttyNotifyLevel level,
+                          const char *title, const char *body, PorttyPanelLevel level,
                           unsigned int flags)
 {
     if (data)
@@ -2749,7 +2749,7 @@ void rend_sdl3_panel_hide(RendererSdl3Data *data, int id)
     for (int i = 0; i < PORTTY_PANEL_MAX; i++) {
         if (data->panels.panels[i].active && data->panels.panels[i].id == id) {
             // Reserved (negative) ids — the link-hint pill, the resize
-            // overlay, and the status message — are hidden and re-shown
+            // overlay, and the notification panel — are hidden and re-shown
             // constantly (pointer motion between links, every resize frame).
             // Their slot keeps its embedded terminal and content texture, so
             // a re-show only re-feeds the ANSI instead of rebuilding the

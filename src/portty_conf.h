@@ -39,9 +39,9 @@ typedef struct
     uint32_t rgb;
 } PorttyColor;
 
-/* How BEL is presented. There is no audible bell: `always` shows the status
- * panel whenever one arrives, `unfocused` only when the window lacks keyboard
- * focus, `none` ignores BEL. */
+/* How BEL is presented. There is no audible bell: `always` shows the
+ * notification panel whenever one arrives, `unfocused` only when the window
+ * lacks keyboard focus, `none` ignores BEL. */
 typedef enum
 {
     PORTTY_BELL_ALWAYS = 0,

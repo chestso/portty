@@ -348,7 +348,7 @@ bool pager_mouse(Pager *p, int pixel_x, int pixel_y, int button, bool pressed, i
                 p->backend->panel_show(p->backend, PANEL_ID_LINK_HINT,
                                        hint.col, hint.row, hint.cols, hint.rows,
                                        NULL, url,
-                                       PORTTY_NOTIFY_INFO,
+                                       PORTTY_PANEL_LEVEL_INFO,
                                        PANEL_FLAG_NO_ACCENT | PANEL_FLAG_NO_CLOSE);
             }
         } else {

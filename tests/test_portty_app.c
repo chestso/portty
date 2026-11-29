@@ -53,9 +53,10 @@ typedef struct
     int panel_set_hover_calls;
     // Notification tracking
     bool notify_called;
-    char notify_title[128];
-    char notify_body[512];
-    PorttyNotifyLevel notify_level;
+    char notification_title[128];
+    char notification_body[512];
+    PorttyPanelLevel notification_level;
+    unsigned int notification_flags;
     unsigned int notify_ttl_ms;
     bool notify_showing; // a message is on screen (notify_active)
     bool focused;        // window keyboard focus (has_focus)
@@ -170,17 +171,18 @@ static void backend_set_cursor(PorttyBackend *self, PorttyCursor shape)
 }
 
 static void backend_notify(PorttyBackend *self, const char *title,
-                           const char *body, PorttyNotifyLevel level,
-                           unsigned int ttl_ms)
+                           const char *body, PorttyPanelLevel level,
+                           unsigned int flags, unsigned int ttl_ms)
 {
     (void)self;
     g_state.notify_called = true;
     g_state.notify_showing = true;
-    snprintf(g_state.notify_title, sizeof(g_state.notify_title), "%s",
+    snprintf(g_state.notification_title, sizeof(g_state.notification_title), "%s",
              title ? title : "");
-    snprintf(g_state.notify_body, sizeof(g_state.notify_body), "%s",
+    snprintf(g_state.notification_body, sizeof(g_state.notification_body), "%s",
              body ? body : "");
-    g_state.notify_level = level;
+    g_state.notification_level = level;
+    g_state.notification_flags = flags;
     g_state.notify_ttl_ms = ttl_ms;
 }
 
@@ -407,8 +409,8 @@ static void destroy_key_mock_term(TerminalBackend *term)
     free(term);
 }
 
-/* BEL is presented as the transient status panel — portty has no audible
- * bell. With no title set there is no detail line. */
+/* BEL shows a notification panel — portty has no audible bell. With no title
+ * set there is no detail line. */
 static void test_bell_notifies_panel(void)
 {
     reset_state();
@@ -417,9 +419,10 @@ static void test_bell_notifies_panel(void)
 
     portty_app_bell(&app);
     ASSERT_TRUE(g_state.notify_called);
-    ASSERT_STR_EQ(g_state.notify_title, "Bell");
-    ASSERT_STR_EQ(g_state.notify_body, "");
-    ASSERT_EQ(g_state.notify_level, PORTTY_NOTIFY_INFO);
+    ASSERT_STR_EQ(g_state.notification_title, "Bell");
+    ASSERT_STR_EQ(g_state.notification_body, "");
+    ASSERT_EQ(g_state.notification_level, PORTTY_PANEL_LEVEL_INFO);
+    ASSERT_EQ(g_state.notification_flags, 0u);
     ASSERT_TRUE(g_state.notify_ttl_ms > 0);
 
     // A NULL app must be inert.
@@ -442,8 +445,8 @@ static void test_bell_body_carries_window_title(void)
 
     portty_app_bell(&app);
     ASSERT_TRUE(g_state.notify_called);
-    ASSERT_STR_EQ(g_state.notify_title, "Bell");
-    ASSERT_STR_EQ(g_state.notify_body, "make -j8");
+    ASSERT_STR_EQ(g_state.notification_title, "Bell");
+    ASSERT_STR_EQ(g_state.notification_body, "make -j8");
 
     destroy_key_mock_term(term);
 }
@@ -730,13 +733,14 @@ static void test_ctrl_shift_f7_notifies_dump_result(void)
                                              TERM_MOD_CTRL | TERM_MOD_SHIFT, 0);
     ASSERT_TRUE(r.handled);
     ASSERT_TRUE(g_state.notify_called);
-    ASSERT_EQ(g_state.notify_level, PORTTY_NOTIFY_INFO);
+    ASSERT_EQ(g_state.notification_level, PORTTY_PANEL_LEVEL_INFO);
+    ASSERT_EQ(g_state.notification_flags, 0u);
     ASSERT_TRUE(g_state.notify_ttl_ms > 0);
-    ASSERT_STR_EQ(g_state.notify_title, "State dump written");
+    ASSERT_STR_EQ(g_state.notification_title, "State dump written");
 
     // The panel shows the path elided to the grid width, so it keeps the
     // tail: the file name stays visible however long the path is.
-    const char *sep = last_sep(g_state.notify_body);
+    const char *sep = last_sep(g_state.notification_body);
     ASSERT_NOT_NULL(sep);
     const char *name = sep + 1;
     ASSERT_TRUE(strncmp(name, "portty-state-", 13) == 0);
@@ -778,8 +782,8 @@ static void test_ctrl_delete_resets_input_state(void)
     /* The chord is consumed by portty — it never reaches the app. */
     ASSERT_EQ(mock_send_key_call_count, keys_before);
     ASSERT_TRUE(g_state.notify_called);
-    ASSERT_EQ(g_state.notify_level, PORTTY_NOTIFY_INFO);
-    ASSERT_STR_EQ(g_state.notify_title, "Terminal reset");
+    ASSERT_EQ(g_state.notification_level, PORTTY_PANEL_LEVEL_INFO);
+    ASSERT_STR_EQ(g_state.notification_title, "Terminal reset");
 
     destroy_key_mock_term(term);
 }
@@ -803,7 +807,7 @@ static void test_ctrl_shift_f8_resets_terminal(void)
     ASSERT_EQ(terminal_get_cell(term, 0, 0, &cell), 0);
     ASSERT_EQ(cell.cp, 0);
     ASSERT_TRUE(g_state.notify_called);
-    ASSERT_STR_EQ(g_state.notify_title, "Terminal fully reset");
+    ASSERT_STR_EQ(g_state.notification_title, "Terminal fully reset");
 
     destroy_key_mock_term(term);
 }
@@ -826,9 +830,9 @@ static void test_ctrl_shift_f7_notifies_dump_failure(void)
                                              TERM_MOD_CTRL | TERM_MOD_SHIFT, 0);
     ASSERT_TRUE(r.handled);
     ASSERT_TRUE(g_state.notify_called);
-    ASSERT_EQ(g_state.notify_level, PORTTY_NOTIFY_ERROR);
-    ASSERT_STR_EQ(g_state.notify_title, "State dump failed");
-    ASSERT_TRUE(strlen(g_state.notify_body) > 0);
+    ASSERT_EQ(g_state.notification_level, PORTTY_PANEL_LEVEL_ERROR);
+    ASSERT_STR_EQ(g_state.notification_title, "State dump failed");
+    ASSERT_TRUE(strlen(g_state.notification_body) > 0);
 
     remove(blocker);
     free(blocker);

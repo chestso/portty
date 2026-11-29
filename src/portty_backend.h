@@ -33,12 +33,14 @@ typedef enum
     PORTTY_CURSOR_POINTER,
 } PorttyCursor;
 
+// Accent-stripe severity for a panel. The notification panel colours its
+// stripe by level; panels that disable the accent ignore the value.
 typedef enum
 {
-    PORTTY_NOTIFY_INFO = 0,
-    PORTTY_NOTIFY_WARNING,
-    PORTTY_NOTIFY_ERROR,
-} PorttyNotifyLevel;
+    PORTTY_PANEL_LEVEL_INFO = 0,
+    PORTTY_PANEL_LEVEL_WARNING,
+    PORTTY_PANEL_LEVEL_ERROR,
+} PorttyPanelLevel;
 
 // Read-only snapshot for diagnostics report.
 typedef struct
@@ -125,21 +127,23 @@ struct PorttyBackend
     void (*panel_show)(PorttyBackend *self, int id,
                        int col, int row, int cols, int rows,
                        const char *title, const char *body,
-                       PorttyNotifyLevel level, unsigned int flags);
+                       PorttyPanelLevel level, unsigned int flags);
     void (*panel_hide)(PorttyBackend *self, int id);
     int (*panel_hit_test)(PorttyBackend *self, int px, int py, bool *close_btn);
     void (*panel_set_hover)(PorttyBackend *self, int id, bool hovered);
 
-    // ── Notifications ──────────────────────────────────────────
-    // Show a transient status message that disappears again after
-    // `ttl_ms`. The backend owns the placement and the hide timer, so
-    // the caller only supplies the text. `title` is a short headline,
-    // `body` the detail line; both may be NULL.
+    // ── Notification panel ─────────────────────────────────────
+    // Show a notification panel that disappears again after `ttl_ms`.
+    // The backend owns the placement and the hide timer, so the caller
+    // only supplies the notification text. `title` is a short headline,
+    // `body` the detail line; both may be NULL. `flags` are panel
+    // decoration flags (e.g. PANEL_FLAG_NO_ACCENT); the panel never
+    // shows a close button, whatever the caller passes.
     void (*notify)(PorttyBackend *self, const char *title, const char *body,
-                   PorttyNotifyLevel level, unsigned int ttl_ms);
-    // Whether a transient status message is on screen right now. There is one
-    // panel slot, so callers that would overwrite a message (the visual bell)
-    // ask first.
+                   PorttyPanelLevel level, unsigned int flags, unsigned int ttl_ms);
+    // Whether a notification panel is on screen right now. There is one panel
+    // slot, so callers that would overwrite its text (the visual bell) ask
+    // first.
     bool (*notify_active)(PorttyBackend *self);
 
     // ── Rendering ──────────────────────────────────────────────

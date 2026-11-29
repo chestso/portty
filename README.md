@@ -60,9 +60,9 @@ Currently ships with coffer (terminal), SDL3 (renderer/platform), FreeType/HarfB
 - Reverse video attribute rendering
 - Blinking text (SGR 5) is parsed but deliberately not rendered — widely considered an accessibility hazard and visual distraction in modern terminals
 - Nerd Fonts v2 to v3 codepoint translation, with icons rendered inline alongside text
-- Notification panel — a top strip for transient messages (e.g. disallowed-URL-scheme warnings on Ctrl+click) that hides on its own timer; script-created panels can carry a close button
-- Visual bell — BEL shows a transient status panel (`Bell` plus the window title) for two seconds; there is no audible bell, and `bell` selects `always` (default), `unfocused`, or `none`
-- Resize geometry overlay — while the window is resized, a centered panel reports the grid geometry (cols x rows) and cell size in pixels in centered lines, and lingers for four seconds after the last resize (the short end of the 4–10 s transient-message guidance in Material 3, Windows and accessibility HIGs)
+- Notification panel — a full-width top panel for notification text (e.g. disallowed-URL-scheme warnings on Ctrl+click) that hides on its own timer; script-created panels can carry a close button and keep their caller-chosen geometry
+- Visual bell — BEL shows a notification panel (`Bell` plus the window title) for two seconds; there is no audible bell, and `bell` selects `always` (default), `unfocused`, or `none`
+- Resize geometry overlay — while the window is resized, a centered panel reports the grid geometry (cols x rows) and cell size in pixels in centered lines, and lingers for four seconds after the last resize (the short end of the 4–10 s transient-notification guidance in Material 3, Windows and accessibility HIGs)
 - Scrollback navigation with mouse wheel and Ctrl+Shift+PageUp/Down (page) / Ctrl+Shift+Up/Down (line)
 - Selection drag autoscroll — extending a selection drag past the viewport edge scrolls the view and grows the selection at ~30 Hz
 - HiDPI support (pixel density scaling for underlines and UI elements) — moving the window to a display with another scale factor re-rasterizes the fonts for the new DPI and re-derives the grid from the new cell size
@@ -133,7 +133,7 @@ On Windows the distribution ships two binaries: `portty.exe` is the console-subs
 | File drop                | Paste the dropped files' paths as shell-quoted words; dropped text pastes as text |
 | `Ctrl+click` on link     | Open OSC-8 URL via the system handler                                             |
 | `Ctrl+Shift+F6`          | Open the diagnostics report (built-in pager)                                      |
-| `Ctrl+Shift+F7`          | Dump the full terminal state to a JSON file (path shown in a status panel)        |
+| `Ctrl+Shift+F7`          | Dump the full terminal state to a JSON file (path shown in a notification panel)  |
 | `Ctrl+Shift+N`           | Spawn a new terminal window in the shell's CWD                                    |
 | `Ctrl+Delete`            | Reset the terminal's input protocol (see below)                                   |
 | `Ctrl+Shift+F8`          | Full terminal reset — clears the screen and the scrollback (see below)            |
@@ -142,15 +142,15 @@ On Windows the distribution ships two binaries: `portty.exe` is the console-subs
 
 A program can leave the terminal in a mode the shell cannot talk to: the usual case is a TUI that enables the [kitty keyboard protocol](https://sw.kovidgoyal.net/kitty/keyboard-protocol/) (`CSI > flags u`) and dies without popping it. Every `Ctrl`+key is then sent as `CSI 97;5u` instead of a control byte, `Enter` stops submitting the line, and the shell looks like it is echoing escape codes.
 
-`Ctrl+Delete` (the same chord as kitty's `kitty_mod+delete` "reset terminal") clears that state: the kitty keyboard flags, xterm `modifyOtherKeys`, application cursor keys (`DECCKM`), application keypad, mouse reporting and focus reporting all go back to their defaults. The screen and the scrollback are left alone. A status panel names what was stuck.
+`Ctrl+Delete` (the same chord as kitty's `kitty_mod+delete` "reset terminal") clears that state: the kitty keyboard flags, xterm `modifyOtherKeys`, application cursor keys (`DECCKM`), application keypad, mouse reporting and focus reporting all go back to their defaults. The screen and the scrollback are left alone. A notification panel names what was stuck.
 
 `Ctrl+Shift+F8` does the full reset — the same thing the shell command `reset` does: the screen, the scrollback and every mode go back to their initial state, and the terminal line discipline is restored so a program that died in raw mode does not leave the shell without echo.
 
 portty also pops the kitty keyboard flags on its own when the program that pushed them is gone (detected on POSIX from the terminal's foreground process group), so a crashed TUI normally cannot leave the shell unusable in the first place.
 
-### Status Panels
+### Notification Panels
 
-Short-lived messages appear as a transient panel at the top of the grid and disappear on their own: the destination of a `Ctrl+Shift+F7` state dump (or the reason it failed), failures to open an OSC-8 link, the keyboard-protocol reset notice, and the visual bell. The panel's accent stripe is coloured by severity — blue for information, yellow for warnings, red for errors.
+Notification text appears in a full-width panel at the top of the grid and disappears on its own: the destination of a `Ctrl+Shift+F7` state dump (or the reason it failed), failures to open an OSC-8 link, the keyboard-protocol reset notice, and the visual bell. The text is left-aligned in the panel; the accent stripe is coloured by severity — blue for information, yellow for warnings, red for errors.
 
 ### Diagnostics Report
 

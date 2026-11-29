@@ -23,7 +23,7 @@ static void test_panel_show_and_find(void)
     PanelManager mgr;
     panel_mgr_init(&mgr, 10, 20);
 
-    PanelState *p = panel_mgr_show(&mgr, 1, 5, 3, 20, 4, "Test", "Body", PORTTY_NOTIFY_INFO, 0);
+    PanelState *p = panel_mgr_show(&mgr, 1, 5, 3, 20, 4, "Test", "Body", PORTTY_PANEL_LEVEL_INFO, 0);
     ASSERT_NOT_NULL(p);
     ASSERT_TRUE(p->active);
     ASSERT_EQ(p->id, 1);
@@ -31,7 +31,7 @@ static void test_panel_show_and_find(void)
     ASSERT_EQ(p->row, 3);
     ASSERT_EQ(p->cols, 20);
     ASSERT_EQ(p->rows, 4);
-    ASSERT_EQ(p->level, PORTTY_NOTIFY_INFO);
+    ASSERT_EQ(p->level, PORTTY_PANEL_LEVEL_INFO);
     ASSERT_STR_EQ(p->title, "Test");
     ASSERT_STR_EQ(p->body, "Body");
     ASSERT_FALSE(p->close_hover);
@@ -48,7 +48,7 @@ static void test_panel_hide(void)
     PanelManager mgr;
     panel_mgr_init(&mgr, 10, 20);
 
-    panel_mgr_show(&mgr, 1, 0, 0, 10, 2, "Title", "Body", PORTTY_NOTIFY_WARNING, 0);
+    panel_mgr_show(&mgr, 1, 0, 0, 10, 2, "Title", "Body", PORTTY_PANEL_LEVEL_WARNING, 0);
     ASSERT_EQ(panel_mgr_active_count(&mgr), 1);
 
     panel_mgr_hide(&mgr, 1);
@@ -61,9 +61,9 @@ static void test_panel_hide_all(void)
     PanelManager mgr;
     panel_mgr_init(&mgr, 10, 20);
 
-    panel_mgr_show(&mgr, 1, 0, 0, 10, 2, "A", "B", PORTTY_NOTIFY_INFO, 0);
-    panel_mgr_show(&mgr, 2, 5, 5, 10, 2, "C", "D", PORTTY_NOTIFY_WARNING, 0);
-    panel_mgr_show(&mgr, 3, 10, 10, 10, 2, "E", "F", PORTTY_NOTIFY_ERROR, 0);
+    panel_mgr_show(&mgr, 1, 0, 0, 10, 2, "A", "B", PORTTY_PANEL_LEVEL_INFO, 0);
+    panel_mgr_show(&mgr, 2, 5, 5, 10, 2, "C", "D", PORTTY_PANEL_LEVEL_WARNING, 0);
+    panel_mgr_show(&mgr, 3, 10, 10, 10, 2, "E", "F", PORTTY_PANEL_LEVEL_ERROR, 0);
     ASSERT_EQ(panel_mgr_active_count(&mgr), 3);
 
     panel_mgr_hide_all(&mgr);
@@ -76,12 +76,12 @@ static void test_panel_max_limit(void)
     panel_mgr_init(&mgr, 10, 20);
 
     for (int i = 0; i < PORTTY_PANEL_MAX; i++) {
-        PanelState *p = panel_mgr_show(&mgr, i + 1, 0, 0, 10, 2, "T", "B", PORTTY_NOTIFY_INFO, 0);
+        PanelState *p = panel_mgr_show(&mgr, i + 1, 0, 0, 10, 2, "T", "B", PORTTY_PANEL_LEVEL_INFO, 0);
         ASSERT_NOT_NULL(p);
     }
     ASSERT_EQ(panel_mgr_active_count(&mgr), PORTTY_PANEL_MAX);
 
-    PanelState *overflow = panel_mgr_show(&mgr, 999, 0, 0, 10, 2, "X", "Y", PORTTY_NOTIFY_INFO, 0);
+    PanelState *overflow = panel_mgr_show(&mgr, 999, 0, 0, 10, 2, "X", "Y", PORTTY_PANEL_LEVEL_INFO, 0);
     ASSERT_NULL(overflow);
     ASSERT_EQ(panel_mgr_active_count(&mgr), PORTTY_PANEL_MAX);
 
@@ -93,8 +93,8 @@ static void test_panel_update_existing(void)
     PanelManager mgr;
     panel_mgr_init(&mgr, 10, 20);
 
-    panel_mgr_show(&mgr, 1, 0, 0, 10, 2, "Old", "Old", PORTTY_NOTIFY_INFO, 0);
-    panel_mgr_show(&mgr, 1, 5, 5, 20, 4, "New", "New", PORTTY_NOTIFY_ERROR, 0);
+    panel_mgr_show(&mgr, 1, 0, 0, 10, 2, "Old", "Old", PORTTY_PANEL_LEVEL_INFO, 0);
+    panel_mgr_show(&mgr, 1, 5, 5, 20, 4, "New", "New", PORTTY_PANEL_LEVEL_ERROR, 0);
 
     ASSERT_EQ(panel_mgr_active_count(&mgr), 1);
     PanelState *p = panel_mgr_find(&mgr, 1);
@@ -103,7 +103,7 @@ static void test_panel_update_existing(void)
     ASSERT_EQ(p->row, 5);
     ASSERT_EQ(p->cols, 20);
     ASSERT_EQ(p->rows, 4);
-    ASSERT_EQ(p->level, PORTTY_NOTIFY_ERROR);
+    ASSERT_EQ(p->level, PORTTY_PANEL_LEVEL_ERROR);
     ASSERT_STR_EQ(p->title, "New");
     ASSERT_STR_EQ(p->body, "New");
 
@@ -115,7 +115,7 @@ static void test_panel_layout_computation(void)
     PanelManager mgr;
     panel_mgr_init(&mgr, 10, 20);
 
-    PanelState *p = panel_mgr_show(&mgr, 1, 5, 3, 20, 4, "T", "B", PORTTY_NOTIFY_INFO, 0);
+    PanelState *p = panel_mgr_show(&mgr, 1, 5, 3, 20, 4, "T", "B", PORTTY_PANEL_LEVEL_INFO, 0);
     ASSERT_EQ(p->px, 50);
     ASSERT_EQ(p->py, 60);
     ASSERT_EQ(p->pw, 200);
@@ -132,7 +132,7 @@ static void test_panel_recompute_layout(void)
     PanelManager mgr;
     panel_mgr_init(&mgr, 10, 20);
 
-    panel_mgr_show(&mgr, 1, 5, 3, 20, 4, "T", "B", PORTTY_NOTIFY_INFO, 0);
+    panel_mgr_show(&mgr, 1, 5, 3, 20, 4, "T", "B", PORTTY_PANEL_LEVEL_INFO, 0);
     PanelState *p = panel_mgr_find(&mgr, 1);
     ASSERT_EQ(p->px, 50);
 
@@ -151,7 +151,7 @@ static void test_panel_hit_test_body(void)
     PanelManager mgr;
     panel_mgr_init(&mgr, 10, 20);
 
-    panel_mgr_show(&mgr, 1, 5, 3, 20, 4, "T", "B", PORTTY_NOTIFY_INFO, 0);
+    panel_mgr_show(&mgr, 1, 5, 3, 20, 4, "T", "B", PORTTY_PANEL_LEVEL_INFO, 0);
 
     bool close_btn = false;
     int hit = panel_mgr_hit_test(&mgr, 100, 100, &close_btn);
@@ -166,7 +166,7 @@ static void test_panel_hit_test_close_button(void)
     PanelManager mgr;
     panel_mgr_init(&mgr, 10, 20);
 
-    panel_mgr_show(&mgr, 1, 5, 3, 20, 4, "T", "B", PORTTY_NOTIFY_INFO, 0);
+    panel_mgr_show(&mgr, 1, 5, 3, 20, 4, "T", "B", PORTTY_PANEL_LEVEL_INFO, 0);
     PanelState *p = panel_mgr_find(&mgr, 1);
 
     bool close_btn = false;
@@ -182,7 +182,7 @@ static void test_panel_hit_test_outside(void)
     PanelManager mgr;
     panel_mgr_init(&mgr, 10, 20);
 
-    panel_mgr_show(&mgr, 1, 5, 3, 20, 4, "T", "B", PORTTY_NOTIFY_INFO, 0);
+    panel_mgr_show(&mgr, 1, 5, 3, 20, 4, "T", "B", PORTTY_PANEL_LEVEL_INFO, 0);
 
     bool close_btn = false;
     int hit = panel_mgr_hit_test(&mgr, 1000, 1000, &close_btn);
@@ -197,8 +197,8 @@ static void test_panel_hit_test_multiple(void)
     PanelManager mgr;
     panel_mgr_init(&mgr, 10, 20);
 
-    panel_mgr_show(&mgr, 1, 0, 0, 10, 2, "A", "B", PORTTY_NOTIFY_INFO, 0);
-    panel_mgr_show(&mgr, 2, 5, 3, 10, 2, "C", "D", PORTTY_NOTIFY_WARNING, 0);
+    panel_mgr_show(&mgr, 1, 0, 0, 10, 2, "A", "B", PORTTY_PANEL_LEVEL_INFO, 0);
+    panel_mgr_show(&mgr, 2, 5, 3, 10, 2, "C", "D", PORTTY_PANEL_LEVEL_WARNING, 0);
 
     bool close_btn = false;
     int hit = panel_mgr_hit_test(&mgr, 60, 70, &close_btn);
@@ -217,7 +217,7 @@ static void test_panel_hover(void)
     PanelManager mgr;
     panel_mgr_init(&mgr, 10, 20);
 
-    panel_mgr_show(&mgr, 1, 0, 0, 10, 2, "T", "B", PORTTY_NOTIFY_INFO, 0);
+    panel_mgr_show(&mgr, 1, 0, 0, 10, 2, "T", "B", PORTTY_PANEL_LEVEL_INFO, 0);
     PanelState *p = panel_mgr_find(&mgr, 1);
     ASSERT_FALSE(p->close_hover);
 
@@ -263,7 +263,7 @@ static void test_panel_null_strings(void)
     PanelManager mgr;
     panel_mgr_init(&mgr, 10, 20);
 
-    PanelState *p = panel_mgr_show(&mgr, 1, 0, 0, 10, 2, NULL, NULL, PORTTY_NOTIFY_INFO, 0);
+    PanelState *p = panel_mgr_show(&mgr, 1, 0, 0, 10, 2, NULL, NULL, PORTTY_PANEL_LEVEL_INFO, 0);
     ASSERT_NOT_NULL(p);
     ASSERT_NULL(p->title);
     ASSERT_NULL(p->body);
@@ -307,7 +307,7 @@ static void test_panel_show_identical_is_noop(void)
     PanelManager mgr;
     panel_mgr_init(&mgr, 10, 20);
 
-    PanelState *p = panel_mgr_show(&mgr, 1, 5, 3, 20, 4, "T", "B", PORTTY_NOTIFY_INFO, 0);
+    PanelState *p = panel_mgr_show(&mgr, 1, 5, 3, 20, 4, "T", "B", PORTTY_PANEL_LEVEL_INFO, 0);
     ASSERT_NOT_NULL(p);
     ASSERT_TRUE(p->dirty);
 
@@ -315,7 +315,7 @@ static void test_panel_show_identical_is_noop(void)
     p->dirty = false;
 
     // A repeat show with identical content must not re-flag the slot.
-    PanelState *again = panel_mgr_show(&mgr, 1, 5, 3, 20, 4, "T", "B", PORTTY_NOTIFY_INFO, 0);
+    PanelState *again = panel_mgr_show(&mgr, 1, 5, 3, 20, 4, "T", "B", PORTTY_PANEL_LEVEL_INFO, 0);
     ASSERT_EQ(again, p);
     ASSERT_FALSE(p->dirty);
     ASSERT_EQ(panel_mgr_active_count(&mgr), 1);
@@ -328,26 +328,26 @@ static void test_panel_show_change_marks_dirty(void)
     PanelManager mgr;
     panel_mgr_init(&mgr, 10, 20);
 
-    PanelState *p = panel_mgr_show(&mgr, 1, 5, 3, 20, 4, "T", "B", PORTTY_NOTIFY_INFO, 0);
+    PanelState *p = panel_mgr_show(&mgr, 1, 5, 3, 20, 4, "T", "B", PORTTY_PANEL_LEVEL_INFO, 0);
     p->dirty = false;
 
     // Any changed field re-flags the slot for rebuild.
-    panel_mgr_show(&mgr, 1, 5, 3, 20, 4, "T", "B2", PORTTY_NOTIFY_INFO, 0);
+    panel_mgr_show(&mgr, 1, 5, 3, 20, 4, "T", "B2", PORTTY_PANEL_LEVEL_INFO, 0);
     ASSERT_TRUE(p->dirty);
     ASSERT_STR_EQ(p->body, "B2");
 
     p->dirty = false;
-    panel_mgr_show(&mgr, 1, 6, 3, 20, 4, "T", "B2", PORTTY_NOTIFY_INFO, 0);
+    panel_mgr_show(&mgr, 1, 6, 3, 20, 4, "T", "B2", PORTTY_PANEL_LEVEL_INFO, 0);
     ASSERT_TRUE(p->dirty);
     ASSERT_EQ(p->col, 6);
 
     p->dirty = false;
-    panel_mgr_show(&mgr, 1, 6, 3, 20, 4, "T", "B2", PORTTY_NOTIFY_ERROR, 0);
+    panel_mgr_show(&mgr, 1, 6, 3, 20, 4, "T", "B2", PORTTY_PANEL_LEVEL_ERROR, 0);
     ASSERT_TRUE(p->dirty);
-    ASSERT_EQ(p->level, PORTTY_NOTIFY_ERROR);
+    ASSERT_EQ(p->level, PORTTY_PANEL_LEVEL_ERROR);
 
     p->dirty = false;
-    panel_mgr_show(&mgr, 1, 6, 3, 20, 4, "T", "B2", PORTTY_NOTIFY_ERROR, PANEL_FLAG_NO_ACCENT);
+    panel_mgr_show(&mgr, 1, 6, 3, 20, 4, "T", "B2", PORTTY_PANEL_LEVEL_ERROR, PANEL_FLAG_NO_ACCENT);
     ASSERT_TRUE(p->dirty);
     ASSERT_EQ(p->flags, PANEL_FLAG_NO_ACCENT);
 
@@ -359,16 +359,16 @@ static void test_panel_show_identical_keeps_hover(void)
     PanelManager mgr;
     panel_mgr_init(&mgr, 10, 20);
 
-    PanelState *p = panel_mgr_show(&mgr, 1, 5, 3, 20, 4, "T", "B", PORTTY_NOTIFY_INFO, 0);
+    PanelState *p = panel_mgr_show(&mgr, 1, 5, 3, 20, 4, "T", "B", PORTTY_PANEL_LEVEL_INFO, 0);
     panel_mgr_set_hover(&mgr, 1, true);
     ASSERT_TRUE(p->close_hover);
 
     // A no-op show must not clobber the hover highlight.
-    panel_mgr_show(&mgr, 1, 5, 3, 20, 4, "T", "B", PORTTY_NOTIFY_INFO, 0);
+    panel_mgr_show(&mgr, 1, 5, 3, 20, 4, "T", "B", PORTTY_PANEL_LEVEL_INFO, 0);
     ASSERT_TRUE(p->close_hover);
 
     // A content change drops it (the close button may have moved).
-    panel_mgr_show(&mgr, 1, 2, 3, 20, 4, "T", "B", PORTTY_NOTIFY_INFO, 0);
+    panel_mgr_show(&mgr, 1, 2, 3, 20, 4, "T", "B", PORTTY_PANEL_LEVEL_INFO, 0);
     ASSERT_FALSE(p->close_hover);
 
     panel_mgr_hide_all(&mgr);
@@ -379,7 +379,7 @@ static void test_panel_set_cell_size_same_is_noop(void)
     PanelManager mgr;
     panel_mgr_init(&mgr, 10, 20);
 
-    PanelState *p = panel_mgr_show(&mgr, 1, 5, 3, 20, 4, "T", "B", PORTTY_NOTIFY_INFO, 0);
+    PanelState *p = panel_mgr_show(&mgr, 1, 5, 3, 20, 4, "T", "B", PORTTY_PANEL_LEVEL_INFO, 0);
     p->dirty = false;
 
     panel_mgr_set_cell_size(&mgr, 10, 20);
@@ -393,28 +393,24 @@ static void test_panel_set_cell_size_same_is_noop(void)
     panel_mgr_hide_all(&mgr);
 }
 
-static void test_panel_notify_rect(void)
+static void test_panel_notification_rect(void)
 {
-    // A message that fits: the box is the text plus the decoration padding,
-    // centered horizontally and flush with the top edge.
-    PanelRect r = panel_notify_rect(80, 24, 20);
-    ASSERT_EQ(r.cols, 20 + PANEL_DECORATION_COLS);
-    ASSERT_EQ(r.rows, 2 + PANEL_DECORATION_ROWS);
-    ASSERT_EQ(r.row, 0);
-    ASSERT_EQ(r.col, (80 - r.cols) / 2);
-
-    // A message wider than the grid clamps to the grid width.
-    r = panel_notify_rect(80, 24, 200);
-    ASSERT_EQ(r.cols, 80);
+    // The strip spans the grid at the top edge, two content rows plus the
+    // decoration padding, regardless of how wide the notification text is.
+    PanelRect r = panel_notification_rect(80, 24);
     ASSERT_EQ(r.col, 0);
+    ASSERT_EQ(r.row, 0);
+    ASSERT_EQ(r.cols, 80);
+    ASSERT_EQ(r.rows, 2 + PANEL_DECORATION_ROWS);
 
-    // A grid shorter than the box clamps the height.
-    r = panel_notify_rect(80, 2, 10);
+    // A grid shorter than the strip clamps the height.
+    r = panel_notification_rect(80, 2);
+    ASSERT_EQ(r.cols, 80);
     ASSERT_EQ(r.rows, 2);
     ASSERT_EQ(r.row, 0);
 
     // A degenerate grid yields an empty rectangle.
-    r = panel_notify_rect(0, 0, 10);
+    r = panel_notification_rect(0, 0);
     ASSERT_EQ(r.cols, 0);
     ASSERT_EQ(r.rows, 0);
 }
@@ -440,7 +436,7 @@ static void test_panel_elide_front(void)
     ASSERT_TRUE(strstr(out, "\xC3\xBC") != NULL);
     ASSERT_TRUE(strstr(out, "\xC3\xA4") == NULL);
 
-    // No room for the ellipsis: the message is dropped rather than mangled.
+    // No room for the ellipsis: the text is dropped rather than mangled.
     panel_elide_front("/tmp/x.json", 2, out, sizeof(out));
     ASSERT_STR_EQ(out, "");
 
@@ -491,7 +487,7 @@ int main(void)
     RUN_TEST(test_panel_show_change_marks_dirty);
     RUN_TEST(test_panel_show_identical_keeps_hover);
     RUN_TEST(test_panel_set_cell_size_same_is_noop);
-    RUN_TEST(test_panel_notify_rect);
+    RUN_TEST(test_panel_notification_rect);
     RUN_TEST(test_panel_elide_front);
     RUN_TEST(test_panel_line_indent);
 

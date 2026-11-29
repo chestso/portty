@@ -36,7 +36,7 @@ typedef void (*TerminalCwdFn)(const char *utf8, void *user_data);
 typedef void (*TerminalClipboardSetFn)(const char *text, size_t len, void *user_data);
 
 // Callback fired on BEL. The host decides how to present it; portty shows a
-// transient status panel.
+// notification panel.
 typedef void (*TerminalBellFn)(void *user_data);
 
 typedef struct

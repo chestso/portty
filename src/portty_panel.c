@@ -83,7 +83,7 @@ void panel_mgr_set_cell_size(PanelManager *mgr, int cell_w, int cell_h)
 PanelState *panel_mgr_show(PanelManager *mgr, int id,
                            int col, int row, int cols, int rows,
                            const char *title, const char *body,
-                           PorttyNotifyLevel level, unsigned int flags)
+                           PorttyPanelLevel level, unsigned int flags)
 {
     PanelState *slot = panel_mgr_find(mgr, id);
     bool reused = slot != NULL;
@@ -262,24 +262,26 @@ PanelRect panel_link_hint_rect(int term_cols, int term_rows, int link_row)
     return r;
 }
 
-PanelRect panel_notify_rect(int term_cols, int term_rows, int content_cols)
+PanelRect panel_notification_rect(int term_cols, int term_rows)
 {
     PanelRect r = { 0, 0, 0, 0 };
 
     if (term_cols <= 0 || term_rows <= 0)
         return r;
 
-    int panel_cols = content_cols + PANEL_DECORATION_COLS;
+    // A full-width strip: the notification text's own width no longer sizes
+    // the box, so the panel never appears narrower than the one before it.
+    // The content grid is still the terminal's, keeping line layout
+    // (including any future BiDi paragraph direction) out of the placement
+    // math.
     int panel_rows = 2 + PANEL_DECORATION_ROWS; // title row + body row
-    if (panel_cols > term_cols)
-        panel_cols = term_cols;
     if (panel_rows > term_rows)
         panel_rows = term_rows;
 
-    r.cols = panel_cols;
+    r.cols = term_cols;
     r.rows = panel_rows;
-    r.col = (term_cols - panel_cols) / 2; // centered horizontally
-    r.row = 0;                            // flush with the top edge
+    r.col = 0;
+    r.row = 0;
     return r;
 }
 

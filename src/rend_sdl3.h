@@ -169,7 +169,7 @@ void rend_sdl3_clear_overlay(RendererSdl3Data *data);
 bool rend_sdl3_has_overlay(RendererSdl3Data *data);
 TerminalBackend *rend_sdl3_get_overlay(RendererSdl3Data *data);
 void rend_sdl3_panel_show(RendererSdl3Data *data, int id, int col, int row, int cols, int rows,
-                          const char *title, const char *body, PorttyNotifyLevel level,
+                          const char *title, const char *body, PorttyPanelLevel level,
                           unsigned int flags);
 void rend_sdl3_panel_hide(RendererSdl3Data *data, int id);
 int rend_sdl3_panel_hit_test(RendererSdl3Data *data, int px, int py, bool *close_btn);

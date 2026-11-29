@@ -16,7 +16,7 @@
 // Reserved panel IDs (negative to avoid collision with user/script panels)
 #define PANEL_ID_LINK_HINT      -1 // OSC-8 URL hover hint pill
 #define PANEL_ID_RESIZE_OVERLAY -2 // transient cols x rows readout during a window resize
-#define PANEL_ID_NOTIFY         -3 // transient status message (state dump result, errors)
+#define PANEL_ID_NOTIFICATION   -3 // transient notification panel (state dump result, errors)
 
 // Panel decoration flags (bitwise OR)
 #define PANEL_FLAG_NO_ACCENT   0x01
@@ -43,7 +43,7 @@ typedef struct
     int id;
     int col, row;
     int cols, rows;
-    PorttyNotifyLevel level;
+    PorttyPanelLevel level;
     unsigned int flags; // PANEL_FLAG_* bits
     char *title;
     char *body;
@@ -81,7 +81,7 @@ void panel_mgr_set_cell_size(PanelManager *mgr, int cell_w, int cell_h);
 PanelState *panel_mgr_show(PanelManager *mgr, int id,
                            int col, int row, int cols, int rows,
                            const char *title, const char *body,
-                           PorttyNotifyLevel level, unsigned int flags);
+                           PorttyPanelLevel level, unsigned int flags);
 
 void panel_mgr_hide(PanelManager *mgr, int id);
 void panel_mgr_hide_all(PanelManager *mgr);
@@ -113,11 +113,12 @@ void panel_center_in_grid(int term_cols, int term_rows,
 // grid clamps into it.
 PanelRect panel_link_hint_rect(int term_cols, int term_rows, int link_row);
 
-// Cell rectangle of a transient status message. The box sits at the top of
-// the grid, centered horizontally, and is two content rows tall (a title row
-// and a body row) plus the decoration padding. `content_cols` is the width
-// of the message text in cells; the box never grows wider than the grid.
-PanelRect panel_notify_rect(int term_cols, int term_rows, int content_cols);
+// Cell rectangle of the notification panel. The strip spans the grid's full
+// width at the top edge and is two content rows tall (a title row and a body
+// row) plus the decoration padding. The content stays left-aligned in the
+// content grid; the embedded terminal owns line direction, so a future BiDi
+// pass can lay RTL lines out from the other edge without moving the rectangle.
+PanelRect panel_notification_rect(int term_cols, int term_rows);
 
 // Shorten `text` to at most `max_bytes` bytes, keeping the tail (the
 // informative end of a path) and marking the cut with a leading ellipsis.

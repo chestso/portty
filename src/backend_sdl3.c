@@ -77,7 +77,7 @@ enum PorttyTimerCode
     TCODE_FRAME, // free-running animation frame tick (no display clock)
     TCODE_RECORD,
     TCODE_OVERLAY_HIDE, // hide the resize geometry overlay
-    TCODE_NOTIFY_HIDE,  // hide the transient status message
+    TCODE_NOTIFY_HIDE,  // hide the notification panel
     TCODE_FLOOD_HOLD,   // a coalesced frame may present now
     TCODE_SCRIPT_WAKE,  // a script wait deadline passed
 };
@@ -233,18 +233,19 @@ struct Sdl3BackendData
     TimerId frame_timer; // PACER_FREE: one tick per refresh period
     Uint64 last_sample_ns;
     TimerId resize_overlay_timer; // hides the resize overlay (TIMER_INVALID = hidden)
-    TimerId notify_timer;         // hides the status message (TIMER_INVALID = hidden)
+    TimerId notification_timer;   // hides the notification panel (TIMER_INVALID = hidden)
     TimerId script_wake_timer;    // a script wait's deadline
     Uint64 script_wake_ns;        // SDL ticks (ns) that timer expires at
     Uint64 run_start_ticks;       // SDL ticks when the event loop started (primes the resize overlay)
     bool cursor_blink_visible;
     bool has_focus;
 
-    // The status message on screen, kept so a resize can place it again in
+    // The notification text on screen, kept so a resize can place it again in
     // the new grid.
-    char notify_title[256];
-    char notify_body[512];
-    PorttyNotifyLevel notify_level;
+    char notification_title[256];
+    char notification_body[512];
+    PorttyPanelLevel notification_level;
+    unsigned int notification_flags; // panel decoration flags (accent, centering)
 
     SDL_Cursor *cursor_text;
     SDL_Cursor *cursor_pointer;
@@ -1103,7 +1104,7 @@ static bool sdl3_init(PorttyBackend *self, PorttyApp *app,
     d->window_visible = true;
     d->autoscroll_timer = TIMER_INVALID;
     d->resize_overlay_timer = TIMER_INVALID;
-    d->notify_timer = TIMER_INVALID;
+    d->notification_timer = TIMER_INVALID;
     d->script_wake_timer = TIMER_INVALID;
     d->flood_hold_timer = TIMER_INVALID;
     d->record_timer = TIMER_INVALID;
@@ -1699,7 +1700,7 @@ static char *sdl3_get_default_font(PorttyBackend *self)
 #endif
 }
 
-// ── Notifications & link hints ────────────────────────────────────────────
+// ── Panel API, notification panel & link hints ───────────────────────────
 
 static void sdl3_script_panel(void *backend, int id, int col, int row,
                               int cols, int rows,
@@ -1708,7 +1709,7 @@ static void sdl3_script_panel(void *backend, int id, int col, int row,
 {
     PorttyBackend *self = (PorttyBackend *)backend;
     self->panel_show(self, id, col, row, cols, rows, title, body,
-                     (PorttyNotifyLevel)level, flags);
+                     (PorttyPanelLevel)level, flags);
 }
 
 static void sdl3_script_panel_hide(void *backend, int id)
@@ -1720,7 +1721,7 @@ static void sdl3_script_panel_hide(void *backend, int id)
 static void sdl3_panel_show(PorttyBackend *self, int id,
                             int col, int row, int cols, int rows,
                             const char *title, const char *body,
-                            PorttyNotifyLevel level, unsigned int flags)
+                            PorttyPanelLevel level, unsigned int flags)
 {
     Sdl3BackendData *d = sdl3_data(self);
     if (!d)
@@ -1758,33 +1759,24 @@ static void sdl3_panel_set_hover(PorttyBackend *self, int id, bool hovered)
         terminal_mark_dirty(d->term);
 }
 
-// ── Transient status messages ────────────────────────────────────────────
-// A notification is a two-row box (title, detail) that the backend places at
-// the top of the grid and hides again once its lifetime is over, on a
-// one-shot timer (TCODE_NOTIFY_HIDE) that a newer message restarts.
-#define NOTIFY_DEFAULT_TTL_MS 4000
-
-// Display width of a UTF-8 string in terminal cells.
-static int sdl3_text_cols(const char *text)
-{
-    if (!text || !*text)
-        return 0;
-    int cols = cfr_utf8_display_width(text, strlen(text));
-    return cols > 0 ? cols : 0;
-}
+// ── Notification panel ───────────────────────────────────────────────────
+// The notification panel is a full-width two-row strip (title, detail) that
+// the backend places at the top of the grid and hides again once its lifetime
+// is over, on a one-shot timer (TCODE_NOTIFY_HIDE) that a newer notification
+// restarts.
+#define NOTIFICATION_DEFAULT_TTL_MS 4000
 
 static void sdl3_notify_hide(Sdl3BackendData *d)
 {
     if (!d)
         return;
-    sdl3_cancel_timer(d, &d->notify_timer);
+    sdl3_cancel_timer(d, &d->notification_timer);
     if (d->app && d->app->backend)
-        d->app->backend->panel_hide(d->app->backend, PANEL_ID_NOTIFY);
+        d->app->backend->panel_hide(d->app->backend, PANEL_ID_NOTIFICATION);
 }
 
-// Place the current status message in the grid. Called when the message
-// appears and again after a resize, which changes the grid the message is
-// placed in.
+// Place the current notification panel in the grid. Called when it appears
+// and again after a resize, which changes the grid it is placed in.
 static void sdl3_notify_place(Sdl3BackendData *d)
 {
     if (!d || !d->term || !d->app || !d->app->backend)
@@ -1795,30 +1787,27 @@ static void sdl3_notify_place(Sdl3BackendData *d)
     if (rows <= 0 || cols <= 0)
         return;
 
-    int content_cols = sdl3_text_cols(d->notify_title);
-    int detail_cols = sdl3_text_cols(d->notify_body);
-    if (detail_cols > content_cols)
-        content_cols = detail_cols;
-
-    PanelRect r = panel_notify_rect(cols, rows, content_cols);
-    d->app->backend->panel_show(d->app->backend, PANEL_ID_NOTIFY, r.col, r.row,
-                                r.cols, r.rows, d->notify_title, d->notify_body,
-                                d->notify_level, PANEL_FLAG_NO_CLOSE);
+    PanelRect r = panel_notification_rect(cols, rows);
+    d->app->backend->panel_show(d->app->backend, PANEL_ID_NOTIFICATION, r.col, r.row,
+                                r.cols, r.rows, d->notification_title, d->notification_body,
+                                d->notification_level,
+                                d->notification_flags | PANEL_FLAG_NO_CLOSE);
 }
 
 static void sdl3_notify(PorttyBackend *self, const char *title, const char *body,
-                        PorttyNotifyLevel level, unsigned int ttl_ms)
+                        PorttyPanelLevel level, unsigned int flags, unsigned int ttl_ms)
 {
     Sdl3BackendData *d = sdl3_data(self);
     if (!d || !d->term)
         return;
 
-    snprintf(d->notify_title, sizeof(d->notify_title), "%s", title ? title : "");
-    snprintf(d->notify_body, sizeof(d->notify_body), "%s", body ? body : "");
-    d->notify_level = level;
+    snprintf(d->notification_title, sizeof(d->notification_title), "%s", title ? title : "");
+    snprintf(d->notification_body, sizeof(d->notification_body), "%s", body ? body : "");
+    d->notification_level = level;
+    d->notification_flags = flags;
 
     sdl3_notify_place(d);
-    sdl3_arm_once(d, &d->notify_timer, ttl_ms ? ttl_ms : NOTIFY_DEFAULT_TTL_MS,
+    sdl3_arm_once(d, &d->notification_timer, ttl_ms ? ttl_ms : NOTIFICATION_DEFAULT_TTL_MS,
                   TCODE_NOTIFY_HIDE);
 
     // The panel lives in the chrome layer above the grid, so nothing else
@@ -1831,7 +1820,7 @@ static void sdl3_notify(PorttyBackend *self, const char *title, const char *body
 static bool sdl3_notify_active(PorttyBackend *self)
 {
     Sdl3BackendData *d = sdl3_data(self);
-    return d && timer_active(d->timers, d->notify_timer);
+    return d && timer_active(d->timers, d->notification_timer);
 }
 
 // ── Rendering ────────────────────────────────────────────────────────────
@@ -2071,11 +2060,11 @@ static void sdl3_record_frame(Sdl3BackendData *d, const char *path)
 // configure events a drag produces keeps the panel up and it disappears once
 // resizing stops (a one-shot TCODE_OVERLAY_HIDE timer, restarted per event).
 //
-// The delay follows human-interface guidance for transient status messages:
+// The delay follows human-interface guidance for transient notifications:
 // Material Design 3 auto-dismisses snackbars after 4-10 s, Windows keeps
 // notification banners up for 5 s by default, and accessibility guidance for
 // transient toasts starts around 5 s. A resize readout is repeated feedback
-// rather than a message the user must act on, so it uses the short end of
+// rather than something the user must act on, so it uses the short end of
 // that range after the last configure event. A single event
 // (toggling full screen, snapping the window) gets the whole delay, so the
 // readout is still visible after the transition finishes; a drag keeps
@@ -2137,7 +2126,7 @@ static void sdl3_resize_overlay_update(Sdl3BackendData *d)
 
     d->app->backend->panel_show(d->app->backend, PANEL_ID_RESIZE_OVERLAY,
                                 panel_col, panel_row, panel_cols, panel_rows,
-                                title, body, PORTTY_NOTIFY_INFO,
+                                title, body, PORTTY_PANEL_LEVEL_INFO,
                                 PANEL_FLAG_NO_ACCENT | PANEL_FLAG_NO_CLOSE |
                                     PANEL_FLAG_CENTER_TEXT);
 
@@ -2159,8 +2148,8 @@ static void sdl3_script_resize(void *user_data, int cols, int rows)
     int pixel_h = rows * cell_h;
     portty_app_handle_resize(d->app, pixel_w, pixel_h);
     sdl3_resize_overlay_update(d);
-    // The status message was placed for the old geometry.
-    if (timer_active(d->timers, d->notify_timer))
+    // The notification panel was placed for the old geometry.
+    if (timer_active(d->timers, d->notification_timer))
         sdl3_notify_place(d);
     vlog("resize: %d cols x %d rows\n", cols, rows);
 }
@@ -2196,8 +2185,8 @@ static void sdl3_script_display_scale(void *user_data, float scale)
     SDL_GetWindowSizeInPixels(d->window, &pix_w, &pix_h);
     if (portty_app_handle_display_scale_changed(d->app, pix_w, pix_h)) {
         sdl3_resize_overlay_update(d);
-        // The status message was placed for the old geometry.
-        if (timer_active(d->timers, d->notify_timer))
+        // The notification panel was placed for the old geometry.
+        if (timer_active(d->timers, d->notification_timer))
             sdl3_notify_place(d);
     }
     terminal_mark_dirty(d->term);
@@ -2512,7 +2501,7 @@ static void sdl3_handle_timer(PorttyBackend *self, Sdl3BackendData *d,
         terminal_mark_dirty(term);
         break;
     case TCODE_NOTIFY_HIDE:
-        // The status message's lifetime is over.
+        // The notification panel's lifetime is over.
         sdl3_notify_hide(d);
         terminal_mark_dirty(term);
         break;
@@ -2916,8 +2905,8 @@ static int sdl3_run(PorttyBackend *self)
                 SDL_GetWindowSizeInPixels(d->window, &pix_w, &pix_h);
                 portty_app_handle_resize(d->app, pix_w, pix_h);
                 sdl3_resize_overlay_update(d);
-                // The status message was placed for the old geometry.
-                if (timer_active(d->timers, d->notify_timer))
+                // The notification panel was placed for the old geometry.
+                if (timer_active(d->timers, d->notification_timer))
                     sdl3_notify_place(d);
                 terminal_mark_dirty(term);
                 break;
@@ -2937,8 +2926,8 @@ static int sdl3_run(PorttyBackend *self)
                     SDL_GetWindowSizeInPixels(d->window, &pix_w, &pix_h);
                     if (portty_app_handle_display_scale_changed(d->app, pix_w, pix_h)) {
                         sdl3_resize_overlay_update(d);
-                        // The status message was placed for the old geometry.
-                        if (timer_active(d->timers, d->notify_timer))
+                        // The notification panel was placed for the old geometry.
+                        if (timer_active(d->timers, d->notification_timer))
                             sdl3_notify_place(d);
                     }
                 }
@@ -3280,7 +3269,7 @@ static int sdl3_run(PorttyBackend *self)
         d->autoscroll_timer = TIMER_INVALID;
     }
     sdl3_cancel_timer(d, &d->resize_overlay_timer);
-    sdl3_cancel_timer(d, &d->notify_timer);
+    sdl3_cancel_timer(d, &d->notification_timer);
     sdl3_cancel_timer(d, &d->script_wake_timer);
     sdl3_cancel_timer(d, &d->flood_hold_timer);
 

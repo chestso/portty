@@ -383,7 +383,7 @@ static bool resolve_link_hover(PorttyApp *app, int px, int py)
                 app->backend->panel_show(app->backend, PANEL_ID_LINK_HINT,
                                          hint.col, hint.row, hint.cols, hint.rows,
                                          NULL, url,
-                                         PORTTY_NOTIFY_INFO,
+                                         PORTTY_PANEL_LEVEL_INFO,
                                          PANEL_FLAG_NO_ACCENT | PANEL_FLAG_NO_CLOSE);
             }
         }
@@ -442,19 +442,20 @@ void portty_app_clear_hover(PorttyApp *app)
     }
 }
 
-// Lifetime of the transient status messages shown by the app.
-#define DUMP_NOTIFY_TTL_MS       4000
-#define DUMP_ERROR_NOTIFY_TTL_MS 8000
-#define LINK_ERROR_NOTIFY_TTL_MS 6000
-#define RESET_NOTIFY_TTL_MS      5000
-#define BELL_NOTIFY_TTL_MS       2000
+// Lifetime of the notification panels shown by the app.
+#define DUMP_NOTIFICATION_TTL_MS       4000
+#define DUMP_ERROR_NOTIFICATION_TTL_MS 8000
+#define LINK_ERROR_NOTIFICATION_TTL_MS 6000
+#define RESET_NOTIFICATION_TTL_MS      5000
+#define BELL_NOTIFICATION_TTL_MS       2000
 
-// Show a transient status message, if the backend supports it. The text is
-// elided to the grid width so the message stays on one line per row: the
+// Show a notification panel, if the backend supports it. The notification
+// text is elided to the grid width so it stays on one line per row: the
 // body keeps its tail (the file name, the end of the URL), which is the
-// informative part.
+// informative part. `flags` are forwarded to the panel (e.g.
+// PANEL_FLAG_NO_ACCENT).
 static void app_notify(PorttyApp *app, const char *title, const char *body,
-                       PorttyNotifyLevel level, unsigned int ttl_ms)
+                       PorttyPanelLevel level, unsigned int flags, unsigned int ttl_ms)
 {
     if (!app || !app->backend || !app->backend->notify)
         return;
@@ -462,7 +463,7 @@ static void app_notify(PorttyApp *app, const char *title, const char *body,
     int rows = 0, cols = 0;
     if (app->term)
         terminal_get_dimensions(app->term, &rows, &cols);
-    (void)rows; // the grid height does not affect the message width
+    (void)rows; // the grid height does not affect the notification text width
 
     size_t budget = 8;
     if (cols > PANEL_DECORATION_COLS + 8)
@@ -473,7 +474,7 @@ static void app_notify(PorttyApp *app, const char *title, const char *body,
     panel_elide_front(title, budget, t, sizeof(t));
     panel_elide_front(body, budget, b, sizeof(b));
 
-    app->backend->notify(app->backend, t, b, level, ttl_ms);
+    app->backend->notify(app->backend, t, b, level, flags, ttl_ms);
 }
 
 // Report the outcome of a terminal-state dump: the destination path on
@@ -481,23 +482,23 @@ static void app_notify(PorttyApp *app, const char *title, const char *body,
 static void app_notify_dump_result(PorttyApp *app, const PorttyDumpResult *res)
 {
     if (res->ok)
-        app_notify(app, "State dump written", res->path, PORTTY_NOTIFY_INFO,
-                   DUMP_NOTIFY_TTL_MS);
+        app_notify(app, "State dump written", res->path, PORTTY_PANEL_LEVEL_INFO,
+                   0, DUMP_NOTIFICATION_TTL_MS);
     else
-        app_notify(app, "State dump failed", res->error, PORTTY_NOTIFY_ERROR,
-                   DUMP_ERROR_NOTIFY_TTL_MS);
+        app_notify(app, "State dump failed", res->error, PORTTY_PANEL_LEVEL_ERROR,
+                   0, DUMP_ERROR_NOTIFICATION_TTL_MS);
 }
 
 /* BEL from the child. The panel is the whole visual bell: there is no audible
- * bell, so a beep from a long-running command becomes a two-second status
- * message. The window title is the detail line — the only context portty has
- * about who rang.
+ * bell, so a beep from a long-running command becomes a notification panel
+ * for two seconds. The window title is the detail line — the only context
+ * portty has about who rang.
  *
  * `bell` in the config decides when it shows: `always` (default), `unfocused`
  * (only when the window lacks focus, for people who find a flash while typing
  * distracting), or `none`. There is one panel slot, so a bell that arrives
- * while a message is already up is dropped rather than restacking it — a
- * program ringing in a loop cannot pin the panel there. */
+ * while a notification panel is already up is dropped rather than restacking
+ * it — a program ringing in a loop cannot pin the panel there. */
 void portty_app_bell(void *user_data)
 {
     PorttyApp *app = (PorttyApp *)user_data;
@@ -515,7 +516,7 @@ void portty_app_bell(void *user_data)
 
     const char *title = app->term ? terminal_get_title(app->term) : NULL;
     app_notify(app, "Bell", (title && title[0]) ? title : NULL,
-               PORTTY_NOTIFY_INFO, BELL_NOTIFY_TTL_MS);
+               PORTTY_PANEL_LEVEL_INFO, 0, BELL_NOTIFICATION_TTL_MS);
 }
 
 /* ------------------------------------------------------------------ */
@@ -569,8 +570,8 @@ static void portty_app_reset_input_state(PorttyApp *app)
     terminal_selection_clear(app->term);
 
     vlog("Terminal input state reset: %s\n", what);
-    app_notify(app, "Terminal reset", what, PORTTY_NOTIFY_INFO,
-               RESET_NOTIFY_TTL_MS);
+    app_notify(app, "Terminal reset", what, PORTTY_PANEL_LEVEL_INFO,
+               0, RESET_NOTIFICATION_TTL_MS);
 }
 
 /* Full reset (RIS) — what the shell command `reset` does: the screen,
@@ -597,7 +598,7 @@ static void portty_app_full_reset(PorttyApp *app)
     app_notify(app, "Terminal fully reset",
                modes_restored ? "screen and scrollback cleared, terminal modes restored"
                               : "screen and scrollback cleared",
-               PORTTY_NOTIFY_INFO, RESET_NOTIFY_TTL_MS);
+               PORTTY_PANEL_LEVEL_INFO, 0, RESET_NOTIFICATION_TTL_MS);
 }
 
 /* Pop the kitty keyboard protocol flags when the program that pushed
@@ -647,7 +648,7 @@ void portty_app_check_kb_protocol_owner(PorttyApp *app)
 
     app_notify(app, "Keyboard protocol reset",
                "the previous program exited without clearing it",
-               PORTTY_NOTIFY_INFO, RESET_NOTIFY_TTL_MS);
+               PORTTY_PANEL_LEVEL_INFO, 0, RESET_NOTIFICATION_TTL_MS);
 }
 
 KeyboardResult portty_app_handle_key(PorttyApp *app, int term_key,
@@ -932,15 +933,16 @@ bool portty_app_handle_mouse(PorttyApp *app, int pixel_x, int pixel_y,
                         snprintf(body, sizeof(body), "Error is: %.256s", err);
                         fprintf(stderr, "ERROR: %s — %s\n", title, body);
                         app_notify(app, "Couldn't open link", body,
-                                   PORTTY_NOTIFY_ERROR, LINK_ERROR_NOTIFY_TTL_MS);
+                                   PORTTY_PANEL_LEVEL_ERROR, 0,
+                                   LINK_ERROR_NOTIFICATION_TTL_MS);
                     }
                 } else if (n > 0) {
                     char title[256];
                     snprintf(title, sizeof(title), "Refusing to open %.200s", url);
                     fprintf(stderr, "WARNING: %s (disallowed scheme)\n", title);
                     app_notify(app, "Refusing to open link",
-                               "Disallowed URL scheme", PORTTY_NOTIFY_WARNING,
-                               LINK_ERROR_NOTIFY_TTL_MS);
+                               "Disallowed URL scheme", PORTTY_PANEL_LEVEL_WARNING, 0,
+                               LINK_ERROR_NOTIFICATION_TTL_MS);
                 }
                 return true;
             }
