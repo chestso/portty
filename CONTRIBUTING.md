@@ -1,23 +1,73 @@
 # Contributing to portty
 
-This document covers how to build, test, and hack on portty. For user-facing documentation, see [README.md](README.md).
+This document covers how to build, test, and hack on portty. For user-facing documentation see [README.md](README.md); for how the program is put together see [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## Building from source
 
-The project uses GNU Autotools. From a fresh checkout:
+portty uses GNU Autotools and links coffer (its VT engine) through pkg-config.
+
+### Monorepo build (recommended)
+
+portty lives in a monorepo at `/home/thomasc/git/chestso/` alongside its siblings (boba, coffer, ditty, mudlark, mudlark-contrib), and the top-level Makefile builds them in dependency order. From that directory:
+
+```bash
+make portty        # ASan+UBSan build (the default mode)
+make release       # optimized build (-O3 -DNDEBUG)
+make debug         # debug build without sanitizers (--enable-debug)
+make quick-portty  # incremental rebuild: make + install only, no autogen/configure
+make bear          # build and produce compile_commands.json for clangd
+```
+
+The monorepo Makefile exports `PKG_CONFIG_PATH` and rebuilds and installs coffer before portty, which is the point: working only inside portty's standalone autotools build fails when coffer is not installed yet.
+
+### Standalone build
+
+From a fresh checkout, with coffer already installed:
 
 ```bash
 ./autogen.sh
 mkdir build && cd build
-../configure --prefix=$HOME/.local
+PKG_CONFIG_PATH=$HOME/.local/lib/pkgconfig:$HOME/.local/lib64/pkgconfig \
+  ../configure --prefix=$HOME/.local --enable-debug
 make -j$(nproc)
 make check
 make install
 ```
 
-Use `--enable-release` for an optimized build or `--enable-debug` for unsanitized debug.
+`--enable-release` selects the optimized build; `--enable-debug` selects unsanitized debug. coffer must be installed first (a prior monorepo build, `make coffer` from the monorepo root, or `make install` in a coffer checkout), or `configure` fails on `PKG_CHECK_MODULES([COFFER])`.
+
+The binary lands at `build/src/portty`; `make install` puts it in `~/.local/bin/portty`.
+
+### Sanitizer build
+
+The monorepo default. To reproduce it in a standalone tree:
+
+```bash
+../configure --prefix=$HOME/.local \
+  CFLAGS="-O1 -g3 -fno-omit-frame-pointer -fno-common \
+          -fsanitize=address,undefined -fno-sanitize-recover=undefined" \
+  LDFLAGS="-fsanitize=address,undefined"
+```
+
+`__asan_default_options()` and `__ubsan_default_options()` are defined in `main.c`: ASan reports go to `/tmp/portty-asan.<pid>`, `detect_leaks=0` silences driver exit leaks, and `abort_on_error=1` gives a core dump to inspect with `coredumpctl info`. The hardened heap allocator (`heap_harden.c`, `PORTTY_HARDEN_HEAP`) is on in debug and sanitizer builds.
+
+### Backend selection
+
+```bash
+../configure --prefix=$HOME/.local --with-backend=sdl3   # default, and the only one
+```
+
+### Dependency resolution
+
+coffer is found through pkg-config. A standalone build needs `~/.local/lib/pkgconfig` and `~/.local/lib64/pkgconfig` on `PKG_CONFIG_PATH` (the monorepo Makefile exports both). For cross-compilation see `scripts/build-mingw64.sh`.
+
+ThorVG is optional: `configure` enables Lottie when `thorvg-1` is found, and `--disable-lottie` turns it off explicitly.
+
+`scripts/fetch-qoi.sh` downloads the QOI header to `third_party/qoi/` at configure time if it is missing. The pin is a commit hash, not a release. The header is gitignored but listed in `EXTRA_DIST`, so a `make dist` tarball carries it and `configure` never needs the network against a read-only srcdir.
 
 ## Make targets
+
+Run these from `build/`:
 
 - `make` — build everything
 - `make check` — run the test suite
@@ -27,6 +77,8 @@ Use `--enable-release` for an optimized build or `--enable-debug` for unsanitize
 - `make regen-shaders` — recompile the GPU glyph-coverage fragment shader (requires glslangValidator)
 - `make regen-icon` — regenerate the embedded window icon PNG header from the source SVG (requires rsvg-convert)
 - `make dist-portable` — Windows-only: stage exe + DLLs + terminfo into a self-contained ZIP
+
+`portty_version.h` is a `BUILT_SOURCES` file: the rule runs on every build to track the current git HEAD version, and rewrites the header only when the string changes. It therefore does not exist in a fresh source tree. Besides `PORTTY_VERSION`, it carries the numeric `PORTTY_VERSION_MAJOR`/`MINOR`/`PATCH` that `src/portty.rc` embeds as the Windows `FILEVERSION`/`PRODUCTVERSION` quad; `tests/test_version.c` pins the fields against the string.
 
 ## Helper scripts
 
@@ -45,33 +97,35 @@ Use `--enable-release` for an optimized build or `--enable-debug` for unsanitize
 
 ## Architecture
 
-The event loop, timers, rendering pipeline and animation pacing are explained in [ARCHITECTURE.md](ARCHITECTURE.md); this section is the short list of components.
+[ARCHITECTURE.md](ARCHITECTURE.md) explains the layers, the backends, the event loop, timers, the render pipeline, animation pacing and the coffer boundary. Read it before changing anything structural; the rest of this document is about the mechanics of working on the tree.
 
-portty uses a modular backend abstraction design:
+## Code style
 
-- **PorttyBackend**: Unified platform + rendering backend — handles windowing, input events, clipboard, PTY lifecycle, the main event loop, and graphics output.
-  - **SDL3** (`backend_sdl3.c`) — uses SDL3 for both windowing and GPU rendering. Draws the frame into an `RGBA64_FLOAT` / `SRGB_LINEAR` target via SDL's GPU renderer (Vulkan/D3D12/Metal), so glyph coverage is blended in linear light and re-encoded to sRGB on present. Uses libdecor for Wayland decorations. The SDL3 renderer (`rend_sdl3.c`) is called directly — no separate renderer vtable.
-    - Texture atlas with shelf packing and FNV-1a hash-based lookup; LRU eviction when the atlas fills
-    - Color-glyph (emoji) texels are sRGB→linear decoded as they enter the atlas: SDL linearizes draw/vertex colors on this path but not sampled texels, so without the decode the present-time re-encode would double-encode color emoji and wash them out. White text-coverage texels are gamma-invariant, so text is unaffected
+`make format` (from `build/`) formats everything: clang-format for C sources and headers, black for `contrib/` Python, shfmt for scripts, dprint for Markdown.
 
-- **Terminal Backend**: Handles terminal emulation and screen state
-  - Current implementation: coffer (`terminal_backend_cfr`) — external VT engine consumed via `pkg-config coffer`, bridged through `term_cfr.c` (parser, page-based grid, scrollback ring, reflow, charsets). DEC ANSI parser (Williams state machine), UAX #11 + #29 cluster widths, page-arena style/grapheme interning, scrollback page ring
-  - `EmbeddedTerm` (`embedded_term.c`) — shared owner of a second, PTY-less coffer terminal (create/resize/destroy/feed-ANSI): the substrate for the pager overlay and notification panels, which are separate components built on it
-  - `render_scene()` (`rend_sdl3.c`) — the single render path for every terminal surface (main view, pager overlay, PNG export, panel content); the legacy sRGB fallback lives inside it, so gamma correctness is structural rather than a per-caller convention. Panels and their chrome composite into the linear frame before the single sRGB encode at present
+```bash
+# Fedora 41+
+sudo dnf install clang-tools-extra black shfmt
+cargo install dprint   # or see https://dprint.dev/install/
+```
 
-- **Font Backend**: Handles font loading, shaping, and glyph rasterization
-  - Current implementation: FreeType/HarfBuzz (`font_backend_ft`)
-  - Custom COLR v1 paint tree traversal implemented in `src/colr.c`
-  - FreeType provides COLR v1 APIs for accessing paint data; recursive evaluation, affine transforms, and Porter-Duff compositing are implemented manually
-  - Supports solid fills, linear/radial/sweep gradients, transforms, glyph masking, and basic composite modes
-  - Some paint semantics (extend modes, all composite operators, transform edge-cases) are best-effort
+The rules that matter beyond the formatter:
 
-- **Font Resolver Backend**: Handles font discovery and selection
-  - Linux: Fontconfig (`font_resolve_backend_fc`)
-  - macOS: Core Text (`font_resolve_backend_ct`) with `CTFontCreateForString` codepoint fallback
-  - Windows: Native resolver (`font_resolve_backend_w32`) — GDI enumeration + DirectWrite path resolution for UWP/Store fonts + FreeType codepoint fallback
+- **4-space indentation, no tabs** in C. **Tabs** in shell scripts.
+- **Pointer alignment right** (`int *ptr`), Allman braces for functions and structs, K&R for control statements, no column limit.
+- Error reporting is `fprintf(stderr, "ERROR: ...")`; debug output is `vlog()` (`common.h`, enabled by `-v`), which logs file:function:line.
+- **Comments and docs state current behaviour only.** No "X was removed", "formerly", "used to", "the old bug". History belongs in `git log`. Explaining an invariant or a non-obvious reason is welcome — that describes the present.
+- Invariant violations use `PORTTY_BUG_ABORT(...)` (`portty_bug.h`): it writes to stderr, calls the registered dumpers and aborts. Expected failures do not use it.
 
-Each backend defines a standard interface (`PorttyBackend`, `TerminalBackend`, `FontBackend`, `FontResolveBackend`) with `*_init()`/`*_destroy()` lifecycle functions, allowing implementations to be swapped without changing the core application logic. Shared app logic lives in `portty_app.c`; shared rendering helpers (atlas packing, sRGB LUT, font loading) live in `rend_common.c`.
+### Standard file header
+
+Every C source and header carries the same banner as its first text: a one-line description, `SPDX-License-Identifier: MIT`, and the copyright line.
+
+- `build-aux/add-header.sh FILE DESCRIPTION` inserts it into one file (idempotent).
+- `build-aux/descriptions.tsv` maps every source file to its description; regenerating every banner is a loop over that file.
+- Generated files bake the banner into their generator: the `portty_version.h` rule in `src/Makefile.am` and `build-aux/bin2c.sh` (used by `regen-shaders` and `regen-icon`).
+
+After adding a source file, run `build-aux/add-header.sh` on it and add its row to the TSV.
 
 ## Running tests
 
@@ -79,47 +133,138 @@ Each backend defines a standard interface (`PorttyBackend`, `TerminalBackend`, `
 cd build && make check
 ```
 
-| Test                      | What it covers                                                        |
-| ------------------------- | --------------------------------------------------------------------- |
-| `test_atlas`              | Texture atlas: insert/lookup, shelf packing, eviction                 |
-| `test_unicode`            | Emoji detection, ZWJ, skin tones, UTF-8 decoding                      |
-| `test_conf`               | Config parser: fonts, geometry, hinting, booleans                     |
-| `test_term_cfr`           | Terminal backend bridging to coffer                                   |
-| `test_osc52`              | OSC 52 clipboard set sequences                                        |
-| `test_clipboard_deferred` | Wayland clipboard deferred-free invariant (use-after-free regression) |
-| `test_altscreen_mouse`    | Altscreen/mouse-mode state and dispatch logic                         |
-| `test_sixel`              | Sixel image end-to-end through host bridge                            |
-| `test_lottie`             | Lottie animation bridge to coffer                                     |
-| `test_paste_normalize`    | Clipboard line-ending normalization (CRLF→LF fix for Windows paste)   |
-| `test_diag`               | Diagnostics report generation                                         |
-| `test_rend_common`        | Shared rendering helpers (atlas packing, sRGB LUT)                    |
-| `test_portty_app`         | Shared app logic and state management                                 |
-| `test_timer`              | Timer wheel and callback scheduling                                   |
-| `test_pty_pause`          | PTY pause/resume during selection (SDL3 + POSIX only)                 |
-| `test_debug_script`       | Debug script parser (all command types, edge cases, escapes)          |
-| `test_path_compat`        | MSYS2/Unix → Windows path conversion                                  |
-| `test_boxdraw`            | Procedural box-drawing alignment                                      |
-| `test_cursor_render`      | Cursor-only render regression                                         |
-| `test_scroll`             | Mouse-wheel scroll logic: sub-tick accumulation                       |
+`TESTS = $(check_PROGRAMS)` plus the shell tests, so a new C test is in the suite as soon as it is in `check_PROGRAMS`. Run one test directly for verbose output: `./build/tests/test_atlas -v`.
 
-The test suite runs 20 tests on SDL3 (POSIX) — `test_pty_pause` is SDL3+POSIX only.
+| Test                      | What it covers                                                                                      |
+| ------------------------- | --------------------------------------------------------------------------------------------------- |
+| `test_term_cfr`           | Terminal backend bridging to coffer                                                                 |
+| `test_altscreen_mouse`    | Altscreen + mouse-tracking mode state                                                               |
+| `test_selection_extend`   | Shift+Click selection extension                                                                     |
+| `test_selection_scroll`   | Selection scroll adjustment and damage-aware clearing                                               |
+| `test_osc52`              | OSC 52 clipboard set sequences                                                                      |
+| `test_sixel`              | Sixel image end-to-end through host bridge                                                          |
+| `test_kitty`              | Kitty graphics end-to-end through the portty bridge (pixels, placements, z-index)                   |
+| `test_osc1337`            | iTerm2 inline image end-to-end through the portty bridge                                            |
+| `test_lottie`             | Lottie animation end-to-end through host bridge (APC load/pause/play/seek/delete/place/tick/clear)  |
+| `test_lottie_cache`       | Lottie cache logic (pure C, no GPU dependency)                                                      |
+| `test_lottie_raster`      | ThorVG CPU rasterization: frames, seek, resize, invalid JSON, teardown                              |
+| `test_dump`               | Terminal state dump (JSON) serializer                                                               |
+| `test_conf`               | Config parser: fonts, geometry, hinting, booleans                                                   |
+| `test_diag`               | Diagnostics report generation                                                                       |
+| `test_panel`              | Panel state management                                                                              |
+| `test_link_hint`          | Link hint panel positioning                                                                         |
+| `test_path_compat`        | MSYS2/Unix → Windows path conversion                                                                |
+| `test_clipboard_deferred` | Deferred-clipboard-free linked list logic                                                           |
+| `test_paste_normalize`    | Clipboard line-ending normalization                                                                 |
+| `test_shell_quote`        | Shell quoting of dropped file paths (POSIX + Windows styles, join)                                  |
+| `test_scroll`             | Mouse-wheel scroll logic (sub-tick accumulation)                                                    |
+| `test_boxdraw`            | Procedural box-drawing alignment (CPU pixel buffer)                                                 |
+| `test_cursor_render`      | Cursor-only render regression test                                                                  |
+| `test_rend_common`        | Shared GPU-agnostic renderer helpers                                                                |
+| `test_vs15_routing`       | VS15 emoji routing regression test                                                                  |
+| `test_atlas`              | Texture atlas: insert/lookup, shelf packing, eviction (SDL3 backend only)                           |
+| `test_timer`              | Event-driven timer manager against a fake scheduler (epochs, stale events, deadline grid)           |
+| `test_frame_pacer`        | Frame pacer against a simulated display (cadence at 24/30/60 fps, 59.96/144 Hz, stalls, modes)      |
+| `test_pace_trace`         | Pace trace line format and file round-trip                                                          |
+| `test_portty_app`         | PorttyApp terminal callbacks                                                                        |
+| `test_debug_script`       | Script parser                                                                                       |
+| `test_version`            | `portty_version.h` fields against the version string                                                |
+| `test_dpi_scale`          | DPI scale calculations                                                                              |
+| `test_content_scale`      | Content scale calculations                                                                          |
+| `test_mouse_scale`        | Mouse coordinates use window_scale while cells use content_scale (regression for `--dpi-scale`)     |
+| `test_pty_pause`          | PTY pause/resume during selection (POSIX only)                                                      |
+| `test_pty_winsize`        | TIOCGWINSZ pixel report: device pixels, 0 = unreported (POSIX, real PTY)                            |
+| `test_pty_reap`           | SIGCHLD reaping of non-PTY children (POSIX, real forks)                                             |
+| `test-drop.sh`            | End-to-end file/text drop: delivery, multi-file join, quoting boundary (skipped on Windows)         |
+| `test-image-downscale.sh` | Inline image minification is area-filtered, not a bare sampler tap (end-to-end, skipped on Windows) |
+| `test-lottie-render.sh`   | Lottie raster extent and color, and the display migration (end-to-end, skipped on Windows)          |
+| `test-pace-report.sh`     | `scripts/pace-report.sh` hold histogram on hand-built traces (skipped on Windows)                   |
+| `test-thai-clusters.sh`   | Thai cluster widths end to end, against the built binary (skipped on Windows)                       |
 
-Run individual tests with `-v` for verbose output, e.g. `./build/tests/test_atlas -v`.
+The framework is custom (not glib/gtest): `tests/test_helpers.h` provides `ASSERT_TRUE`, `ASSERT_EQ`, `ASSERT_STR_EQ`, `ASSERT_NULL`, `ASSERT_NOT_NULL`, `RUN_TEST()` and `TEST_SUMMARY()`; `tests/test_common.c` provides the `vlog` stub and `-v` parsing. Stubs (`tests/sdl_stubs.c`, `tests/term_stubs.c`) isolate a unit from SDL and terminal initialization. Tests compile the sources they exercise directly from `../src/`; a test that needs coffer links `$(COFFER_LIBS)` and includes `$(COFFER_CFLAGS)`.
 
-## Code formatting
+### Adding a test
 
-Run `make format` (from `build/`) to format all source files. This requires:
+1. Create `tests/test_<feature>.c` using the macros from `tests/test_helpers.h`.
+2. Add it to `check_PROGRAMS` in `tests/Makefile.am`, with sources and link libraries following the existing patterns.
+3. Run `make check`.
+4. **Prove it fails on the unfixed code.** Stash the fix, rebuild, confirm the new test fails, restore. A test that passes before and after guards nothing. For a shell test, resolve built binaries via the current directory first, then `$0`'s directory: automake may invoke the script through its srcdir path while running from the build directory.
 
-- **clang-format** — C source and headers (`src/`, `tests/`)
-- **black** — Python files (`contrib/`)
-- **shfmt** — shell scripts (`scripts/`)
-- **dprint** — Markdown files
+## Debug scripts
+
+`portty -S FILE` drives the UI headlessly: send input, wait for output, assert on the buffer, move the mouse, resize, change the display scale, and capture the presented frame, an offscreen render or a recording. The vocabulary is documented in [README.md](README.md#scripting) and the harness in [ARCHITECTURE.md](ARCHITECTURE.md#debug-scripts-and-tests); it is the fastest way to reproduce compositing, GPU and timing bugs, because the unit tests cannot see a frame.
+
+When authoring a script from a shell, watch who expands `\n` first. `printf 'send ls\n' > s.txt` writes a real newline and splits the script line, so the send never gets its newline and the run sits at a prompt. Use a quoted heredoc, where every backslash stays literal until portty reads the file:
 
 ```bash
-# Fedora 41+
-sudo dnf install clang-tools-extra black shfmt
-cargo install dprint   # or see https://dprint.dev/install/
+cat > /tmp/s.txt <<'EOF'
+sendln echo hi
+wait-for hi
+screendump /tmp/out.png
+quit
+EOF
+./build/src/portty -S /tmp/s.txt
 ```
+
+Captures need a redraw. Rendering only runs when the terminal is dirty, so a `screendump` taken without a change re-captures the previous frame; identical PNGs between steps usually mean no redraw happened, not a frozen render.
+
+## Working on coffer
+
+portty is where coffer bugs surface. Most "rendering" reports — cell width, grapheme clustering, reflow, scrollback, alt screen, DECSC/DECRC — are engine-side, and the fix belongs in `../coffer/src/`, not in portty's renderer.
+
+### Triage with the coffer CLI
+
+`coffer` (built from `../coffer/src/coffer.c`) is a headless PTY inspector: it spawns a child on a PTY, pipes the output through coffer and renders the grid as text. If the bug reproduces there, it is in coffer; if not, it is in portty's renderer, the `term_cfr.c` bridge, or the font stack.
+
+```sh
+coffer -c 100 -r 30 -- htop      # headless render through coffer
+coffer -o raw.bin -- bash -l     # capture raw PTY output for replay
+coffer -d -s 12 -- vim           # dump row 12 with cell data (cp, width)
+coffer -f script.txt -- bash -l  # scripted: send/raw/assert-contains
+```
+
+Full usage is in `../coffer/docs/coffer-cli.md`. The flag traps:
+
+- `-q`/`--quiet` with `-s` restricts the output to the listed rows; `-q` alone is a full dump.
+- `send`/`raw` write to the **child's stdin**, not to coffer's parser. To exercise a VT sequence, have the child print it: `send printf '\033[?12l'\n` (note `\033`, because the script parser expands `\e` first).
+- `-S`/`--style-data` dumps per-cell SGR (underline, fg/bg, attributes), which verifies colour and styling bugs engine-side without a renderer.
+
+### Boundary
+
+| Symptom                                         | Likely owner                                           |
+| ----------------------------------------------- | ------------------------------------------------------ |
+| Cell width, VS16, ambiguous width, graphemes    | `../coffer/src/width.c`, `../coffer/src/grapheme.c`    |
+| Reflow, scrollback clamping                     | `../coffer/src/reflow.c`, `../coffer/src/scrollback.c` |
+| Sixel/Lottie/APC protocol decode                | `../coffer/src/sixel.c`, `../coffer/src/lottie.c`      |
+| Cursor save/restore, altscreen swap behavior    | `../coffer/src/term.c`, `../coffer/src/modes.c`        |
+| Glyph raster, emoji routing, atlas, box drawing | `portty/rend_common.c`, `portty/rend_sdl3.c`           |
+| Selection, clipboard, scrolling UX              | `portty/term.c`                                        |
+
+### Workflow for a coffer-side fix
+
+1. Read coffer's notes on the cell invariants callers rely on (width-0 continuation cells, the `grapheme_id == 0` fast path, DECSC not restoring cursor visibility, `scrollback = -1` semantics).
+2. Fix in `../coffer/src/`, then `make check` there.
+3. `make install` in coffer, then rebuild portty. `make quick-portty` from the monorepo root does the whole chain.
+4. Add the regression test where the bug lives: `../coffer/tests/` for engine behaviour, a coffer script (`assert-contains`/`assert-not-contains`), or `tests/test_term_cfr.c` for end-to-end coverage.
+
+### The installed library is what you link
+
+Building portty from `portty/build/` links the **installed** coffer from `~/.local/lib/`, not the fresh one in `coffer/build/`. Editing coffer and rebuilding portty therefore changes nothing until `make install` runs in coffer. The same holds for the `coffer` CLI: `~/.local/bin/coffer` is only refreshed by `make install`.
+
+coffer's working tree may also carry unrelated local modifications (formatting churn in `autogen.sh`, `build-aux/`). Stage only the files you touched — never `git add -A`.
+
+## Continuous integration
+
+GitHub Actions in `.github/workflows/`:
+
+- `linux.yml` — build and test on Ubuntu 26.04 (ThorVG is built from its pinned source, since the archive has no package)
+- `macos.yml` — build and test on macOS (arm64)
+- `windows.yml` — build and test on Windows (MSYS2/UCRT64)
+- `release.yml` — tag-triggered (`v*`): builds the source tarball and the macOS/Windows ZIPs and publishes the GitHub release
+
+Each job checks out coffer from `chestso/coffer`. The pin lives in two places and they must move together: the `ref:` of the coffer checkout step in `.github/workflows/*.yml`, and the minimum in `PKG_CHECK_MODULES([COFFER], [coffer >= X.Y.Z])` in `configure.ac`. Check both rather than trusting a version quoted in a document.
+
+The Linux and Windows jobs dump `test-suite.log` and every per-test log when `make check` goes red, so a failure names an assertion instead of printing `FAIL: test-drop.sh`.
 
 ## Platform-specific build notes
 
@@ -143,12 +288,7 @@ pacman -S mingw-w64-ucrt-x86_64-imagemagick mingw-w64-ucrt-x86_64-librsvg
 
 coffer is not in the official pacman repo — build and install it separately (`make install` in the coffer repo, or ensure `PKG_CONFIG_PATH` points at its build output).
 
-`configure` fetches the pinned Microsoft.Windows.Console.ConPTY bundle for the
-host architecture when `data/conpty/<arch>/` is missing (`curl`/`wget` plus
-`unzip`, `bsdtar`, `7z` or Python). `make fetch-conpty` prefetches it,
-`make fetch-conpty-all` fetches all three architectures, and `make
-verify-conpty` checks the PE machine type and checksums. Release tarballs
-carry all three, so builds from a tarball need no network.
+`configure` fetches the pinned Microsoft.Windows.Console.ConPTY bundle for the host architecture when `data/conpty/<arch>/` is missing (`curl`/`wget` plus `unzip`, `bsdtar`, `7z` or Python). `make fetch-conpty` prefetches it, `make fetch-conpty-all` fetches all three architectures, and `make verify-conpty` checks the PE machine type and checksums. Release tarballs carry all three, so builds from a tarball need no network.
 
 #### Building
 
@@ -214,6 +354,6 @@ make -C build/src regen-icon    # needs rsvg-convert
 
 ## Submitting changes
 
-- Open a pull request against `master`
-- Ensure `make check` passes
-- Run `make format` before committing
+- Open a pull request against `master`.
+- Ensure `make check` passes and run `make format` before committing.
+- **A tracked file must never reference an untracked one.** A document named by `README.md`, `ARCHITECTURE.md`, `BUGS.md`, a source comment, `configure.ac` or `Makefile.am` is part of the tree the tarball ships, so it has to be in `git ls-files`. Check before committing with `git status --ignored --porcelain` and `git grep -n "docs/"`; a file that the local `.git/info/exclude` hides needs `git add -f`. The same holds for generated assets a source references.

@@ -11,9 +11,13 @@ workflow see [CONTRIBUTING.md](CONTRIBUTING.md); for a feature list see
 - [Startup](#startup)
 - [Threads and the event loop](#threads-and-the-event-loop)
 - [Timers are events](#timers-are-events)
+- [Input and terminal reset](#input-and-terminal-reset)
 - [Rendering](#rendering)
+- [Panels](#panels)
 - [Animation pacing](#animation-pacing)
+- [Images](#images)
 - [The coffer boundary](#the-coffer-boundary)
+- [Cell widths](#cell-widths)
 - [Scales and coordinates](#scales-and-coordinates)
 - [Debug scripts and tests](#debug-scripts-and-tests)
 - [Invariants worth knowing](#invariants-worth-knowing)
@@ -86,6 +90,50 @@ Rendering decisions that do not depend on the GPU (emoji coverage routing,
 downscale policy, Nerd Font v2 → v3 translation, font-style cascades) live in
 `rend_common.c` and are shared; `rend_sdl3.c` only differs in atlas insertion
 and final placement.
+
+**`PorttyBackend`** (SDL3) owns windowing, input, clipboard, the PTY pump, the
+main loop and graphics output. It draws into an `RGBA64_FLOAT` / `SRGB_LINEAR`
+target through SDL's GPU renderer (Vulkan on Linux, D3D12 on Windows, Metal on
+macOS), so glyph coverage blends in linear light and is re-encoded once on
+present. Wayland decorations come from libdecor. There is no renderer vtable:
+`portty_app.c` calls `rend_sdl3.c` directly. Colour-glyph texels are sRGB→linear
+decoded as they enter the atlas, because SDL linearises draw and vertex colours
+on this path but not sampled texels — without the decode, the present-time
+encode washes colour emoji out. White text-coverage texels are gamma-invariant,
+so text is unaffected.
+
+**`TerminalBackend`** is the coffer binding (`term_cfr.c`): a DEC ANSI parser
+(Williams state machine), a page-based grid, a scrollback page ring, reflow and
+charsets, all inside coffer. `EmbeddedTerm` (`embedded_term.c`) is a second,
+PTY-less coffer terminal with the same shape; the pager overlay and panel
+content are built on it.
+
+**`FontBackend`** is FreeType + HarfBuzz, with a custom COLR v1 paint-tree
+traversal in `colr.c`. FreeType exposes the paint data; the recursion, affine
+transforms and Porter-Duff compositing are portty's. Solid fills,
+linear/radial/sweep gradients, transforms, glyph masking and the basic
+composite modes are supported; some paint semantics (extend modes, the rarer
+composite operators, transform edge cases) are best-effort.
+
+**The font resolver** is per platform: Fontconfig on Linux, Core Text on macOS
+(`CTFontCreateForString` fallback), and a native Windows resolver (GDI
+enumeration, DirectWrite path resolution for UWP/Store fonts, FreeType
+codepoint fallback).
+
+Every backend follows `*_init()`/`*_destroy()`. Shared policy lives in
+`portty_app.c`; shared rendering helpers live in `rend_common.c`.
+
+### Platform-specific sources
+
+`src/Makefile.am` picks the platform files at build time: `pty.c` (POSIX) or
+`pty_w32.c` (ConPTY), `native_input_wayland.c` or `native_input_none.c` (by
+`HAVE_WAYLAND_CLIENT`), and one of `font_resolve_fc.c` / `font_resolve_ct.c` /
+`font_resolve_w32.c`. `main.c` selects the resolver through
+`FONT_RESOLVE_BACKEND` with `#ifdef _WIN32` / `__APPLE__` / else.
+
+On Linux the binary links with `-rdynamic` so a plugin can resolve symbols from
+the executable (for example `portty_bug_register_dump`); the crash-policy and
+diagnostic-dump hooks depend on it across the module boundary.
 
 ## Startup
 
@@ -201,6 +249,46 @@ EVENT_TIMER_FIRE
   the next command is ready to run, so a script is neither slowed by nor
   dependent on unrelated events.
 
+## Input and terminal reset
+
+**Pointer buttons on Wayland.** SDL cannot be trusted with the left button:
+crossing into a sibling surface (the libdecor title bar mid-drag) makes its
+pointer-leave handler fabricate a release for a button that is still down, and
+the real release then arrives as "no state change" and is dropped. So
+`native_input_wayland.c` binds its own `wl_seat`/`wl_pointer` off the display
+SDL already owns, on the default queue — libwayland's single reader stays
+SDL's, and no thread, fd, queue or poll set is added. `native_input.h` is the
+narrow sink: the button state plus a wake so a blocked `SDL_WaitEvent` runs a
+pass. `backend_sdl3.c` keeps a drag latch rather than a copy of SDL's button
+state, because after a leave SDL reports `state == 0` for every motion while
+the drag still has to follow the pointer; a release is applied as soon as it
+arrives, never deferred to see whether a leave follows. Builds without
+wayland-client compile `native_input_none.c`. Evidence and the protocol
+details: [docs/native-input.md](docs/native-input.md).
+
+**Terminal reset.** A TUI that enables the kitty keyboard protocol
+(`CSI > flags u`) and dies without popping it leaves every `Ctrl`+key encoded as
+`CSI 97;5u` and `Enter` dead, so the shell looks like it is echoing escape
+codes.
+
+- `Ctrl+Delete` calls `terminal_reset_input_state()` (coffer's
+  `cfr_reset_input_state()`): it pops the kitty keyboard stack and clears
+  `modifyOtherKeys`, `DECCKM`/`DECKPAM`, mouse reporting and focus reporting.
+  The screen and the scrollback survive; bracketed paste is left alone, because
+  bash owns it.
+- `Ctrl+Shift+F8` calls `terminal_reset()` (coffer's `cfr_reset()`, i.e. RIS):
+  the screen, the scrollback and every mode go back to their initial state, and
+  `pty_reset_termios()` undoes a program that died in raw mode.
+- Both chords are handled in `portty_app_handle_key()` and report what was
+  stuck through the notification panel.
+
+The flags are also popped automatically:
+`portty_app_check_kb_protocol_owner()`, called from the SDL3 backend after PTY
+output, pops the kitty flags when the program that pushed them is gone. On
+POSIX that is the terminal's foreground process group (`pty_get_fg_pgrp()`),
+with `pty_pgrp_alive()` telling a dead program from a suspended job.
+Windows/ConPTY has no process groups, so the check is inert there.
+
 ## Rendering
 
 The render step draws one frame when `terminal_needs_redraw()` says so.
@@ -237,8 +325,23 @@ oldest first and their regions recycled through a free list. It is keyed on
 `(font_data, glyph_id, colour)`, where `font_data` is a stable identity rather
 than a face address (the four main styles key on the loaded face and a font
 reload empties the atlas; fallback glyphs key on a per-font-path record that
-outlives face eviction). Fallback routing (which font covers a codepoint) is
-memoised per codepoint for the life of the fallback state.
+outlives face eviction). Emoji is rasterized at 4× and box-filtered down.
+
+**Coverage.** A candidate face covers a cluster only when its shaped run has no
+`.notdef` glyph; if no candidate fully covers, the one with the most drawable
+glyphs wins, so a cluster is never blank while any face can draw part of it.
+
+**Fallback routing** is memoised per codepoint by `rend_route_get()` in
+`rend_common.c`: one fontconfig query per (codepoint, variant) for the fallback
+state's lifetime, caching the covering font's identity and the glyph id (glyph
+ids are per font file, so they survive face eviction) and a negative entry when
+no installed font covers the codepoint. `rend_cluster_route()` resolves styled →
+NORMAL → fontconfig per `(cps, style)`, holding no face pointers outside its own
+scope, and fallback faces honour the cell's bold/italic (variable axis, else
+synthetic). `rend_fallback_ensure()` runs only when a glyph must be
+(re)rasterized, so an atlas hit touches no face and no resolver. The route table
+dies with the fallback state: a font reload re-inits it, so a route can never
+outlive the identity it points at.
 
 **Held presents.** The linear target keeps the last window scene. If nothing
 changed, `rend_sdl3_present_held()` redraws the window from it with one blit
@@ -255,6 +358,69 @@ faces exist, because the allocator can hand the new face the address of the one
 it replaces and a stale entry would answer with the old bitmap. The order is
 fallback faces → font faces → atlas → resolver, and a failed reload restores
 the previous scale.
+
+## Panels
+
+`PorttyBackend.notify(title, body, level, flags, ttl_ms)` shows the notification
+panel. The backend owns the placement and the hide timer, so the app layer only
+supplies the text: `portty_app.c` elides it to the grid width, keeping the tail
+(the file name, the end of a URL), and the SDL3 backend places it with
+`panel_notification_rect()` (`portty_panel.c`) under the reserved id
+`PANEL_ID_NOTIFICATION`. It hides on a one-shot event timer
+(`TCODE_NOTIFY_HIDE`) that a newer notification restarts. `flags` are panel
+decoration flags (for example `PANEL_FLAG_NO_ACCENT`); the notification panel is
+always forced to `PANEL_FLAG_NO_CLOSE`.
+
+Panel text is a `EmbeddedTerm`, so panel content is a terminal surface and goes
+through the same `render_scene()` path as the grid: chrome and text composite
+into the linear frame before the single sRGB encode.
+
+## Images
+
+**Client pixels are device pixels.** Every pixel dimension a client hands the
+engine (a sixel raster, kitty `s=`/`v=`, iTerm2 `px` hints) is a device
+(physical) pixel, drawn 1:1 — the kitty/foot/wezterm convention. `cfr_img_get()`
+returns the raster's own pixels as the display dimensions, so the renderer does
+no conversion at all.
+
+Everything the terminal _measures_ back to the client is device pixels too, or
+the client's canvas lands upscaled and blurry:
+
+- `TIOCGWINSZ` `ws_xpixel`/`ws_ypixel`: `main.c`'s PTY block and
+  `portty_app_handle_resize()` report `cols × cell_w` / `rows × cell_h` of the
+  physical cell; 0 means "unmeasured", never a guess.
+- coffer answers `CSI 16 t` (cell pixels), `CSI 14 t` (text area), XTSMGRAPHICS
+  geometry and the Lottie APC report from `vt->cell_w_px`/`cell_h_px`.
+- The one exception is iTerm2's `OSC 1337;ReportCellSize=<h>;<w>;<scale>`,
+  which keeps iTerm2's defined unit: the cell in points plus device pixels per
+  point. `cfr_px_logical()` survives for that report alone. The invariant is
+  `physical(16t) == ReportCellSize(logical) × scale`, and
+  `tests/test_pty_winsize.c` / `test_mouse_scale` guard the pair.
+
+When they disagree the same PNG renders at two sizes (`chafa --format=sixel`
+versus `--format=kitty|iterm`), or sharp on one and blurry on another.
+`display-scale 2` in a debug script reproduces it; at scale 1 the two figures
+coincide and hide it.
+
+The behavioral consequence of the convention: an image's native pixels are
+device pixels, so on a 2× display a natural-size image covers half the logical
+extent a points-sized canvas would. Clients that want a cell-filling image size
+their raster to the cell grid, which is the path every protocol supports.
+
+**Minification is the renderer's job, not the sampler's.** SDL's 2D renderer
+samples with one fixed 2×2 tap and has no mip levels, so `image_get_texture`
+box-reduces a crop by rounded integer factors (`rend_pick_shrink_factors` +
+`rend_downscale_rgba`, in premultiplied linear light) whenever the destination
+box is at most half the crop, and caches the variant per (image, crop, factors).
+A reduced texture holds only its crop and is drawn whole; a native texture keeps
+the requested source rect. Details:
+[docs/inline-image-architecture.md](docs/inline-image-architecture.md).
+
+**Sixel band padding** is the related engine rule: sixel data arrives in 6-row
+bands, so the `"Pan;Pad;Ph;Pv` attributes command is what says where the picture
+ends. coffer clamps the image to `Ph`/`Pv`; without it every sixel whose height
+is not a multiple of 6 is up to 5 px taller than declared, which at a scaled DPI
+rounds up to a whole extra text row.
 
 ## Animation pacing
 
@@ -398,6 +564,34 @@ in portty.
   sanitizer builds; a canary mismatch calls `PORTTY_BUG_ABORT`, which dumps the
   heap statistics and registered state and aborts.
 
+## Cell widths
+
+Cell width belongs to the engine, and the rules are enforced for every
+emoji/symbol cluster:
+
+1. **Colour preferred.** When a colour glyph exists in the primary or a
+   fallback font, use it. Independent of VS16.
+2. **Ambiguous width is 1 cell.** Ambiguous-width symbols (⚠ U+26A0) render in
+   one cell regardless of font style.
+3. **VS16 forces 2 cells.** U+FE0F after an emoji-presentation base makes the
+   cell 2 columns.
+4. **VS15 narrows to 1 cell** when UTS #51 defines a text glyph for the base
+   (coffer's `TEXT_PRES` table — ⚡ U+26A1 narrows; a CJK ideograph or 😀
+   U+1F600 does not). Routing is unaffected: the colour emoji font is still
+   used when it has the glyph, so the bolt is drawn small in a 1-cell slot.
+
+Rules 2–4 are the engine's cell-width contract, declared to every child process
+as `PORTTY_WIDTH=uts51` (plus the identity marker `PORTTY=1`) by `pty.c` and
+`pty_w32.c`, from one constant (`PORTTY_WIDTH_CONTRACT` in `common.h`). A TUI
+can follow the contract instead of maintaining a terminal-name list, and an
+engine change moves the declaration and the behaviour together.
+`TERM_PROGRAM=ghostty` is unrelated: it exists only so third-party
+keyboard-protocol allowlists opt in.
+
+The renderer walks a row in plain column order through `TerminalRowIter` and
+increments by `cell.width`; there is no peek-ahead and no shift-versus-absorb
+decision. `rend_sdl3.c` does no VS16 detection of its own.
+
 ## Scales and coordinates
 
 There are two scales, and mixing them is the classic bug here:
@@ -415,7 +609,9 @@ Rows come in three spaces: **display rows** (0 is the top visible row),
 **unified rows** (negative is scrollback, non-negative is the visible area; -1
 is the newest scrollback line) and the **scrollback index** (0 is the newest,
 counting up to older). Mouse, cursor and selection coordinates share a single
-column space.
+column space: `vt_col == vis_col` always, and
+`terminal_vt_col_to_vis_col()`/`terminal_vis_col_to_vt_col()` are identity
+wrappers kept only for caller compatibility.
 
 ## Debug scripts and tests
 
@@ -465,5 +661,11 @@ the pace trace, not a unit test.
 - **Mouse uses `window_scale`; cells use `content_scale`.**
 - **A hold never replaces a full draw when anything changed.** `needs_redraw`
   wins, then `scene_valid` and the output size are checked.
+- **Selection state lives on `TerminalBackend`**, not in a backend's private
+  data: selection is platform-agnostic and shared by every terminal backend.
+- **Every font path produces RGBA.** Monochrome coverage, COLR v1 and bitmap
+  rasterization all end in RGBA pixels.
+- **The linear-light target is grow-only.** It never shrinks, which avoids the
+  NVK (NVIDIA Vulkan) driver's crashes on frequent render-target resizes.
 - **Comments and docs describe current behaviour.** History belongs in the git
   log.

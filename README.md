@@ -289,6 +289,20 @@ Key points:
 - `emit` supports `\e` and `\xNN` for arbitrary bytes; `send` does too, but those bytes go to the child stdin.
 - `raw` / `emit-raw` are useful for binary input (e.g. `raw 03` for Ctrl-C, `raw 1a` for Ctrl-Z).
 
+When a script is generated from a shell, the shell expands escapes before portty ever sees them. `printf 'send ls\n' > s.txt` writes a real newline and splits the line, so the send loses its newline and the run sits at a prompt forever. Write scripts with a quoted heredoc instead, where every backslash stays literal until portty reads it:
+
+```bash
+cat > /tmp/s.txt <<'EOF'
+sendln echo hi
+wait-for hi
+screendump /tmp/out.png
+quit
+EOF
+portty -S /tmp/s.txt
+```
+
+A capture needs a redraw. Rendering only runs when the terminal is dirty, so a `screendump` taken without a change re-captures the previous frame; identical PNGs between steps usually mean no redraw happened, not a frozen render.
+
 ### Example Scripts
 
 Drive the terminal directly with `emit`:
