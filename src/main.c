@@ -144,7 +144,7 @@ static void print_usage(const char *progname)
     printf("  -H none|light|normal|mono  Set FreeType hinting target\n");
     printf("  -s LINES              Set scrollback buffer size in lines\n");
     printf("  -d TEXT               Demo mode: feed TEXT into the terminal\n");
-    printf("  -S, --script FILE     Run debug script FILE (see docs/debug-infrastructure-design.md)\n");
+    printf("  -S, --script FILE     Run debug script FILE (see README.md, Scripting)\n");
     printf("  --dpi-scale SCALE     Multiply detected DPI scale (default: 1.0)\n");
     printf("  -W, --ambiguous-wide   Render ambiguous-width chars as 2 cells\n");
     printf("  -B, --borderless       Disable window decorations (title bar and borders)\n");
