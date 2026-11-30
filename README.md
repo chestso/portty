@@ -561,7 +561,6 @@ So `portty.el` loads automatically. No user configuration or `init.el` changes a
 1. Loads Emacs's built-in `term/xterm.el` — reuses the entire xterm terminal initialization (keymaps, 256-color support, bracketed paste, focus tracking)
 2. Explicitly enables `modifyOtherKeys` and `setSelection` via `xterm-extra-capabilities` — this avoids xterm version detection (which would not trigger for portty's `TERM`) and directly activates both features
 3. Enables `xterm-mouse-mode` so the mouse works in `emacs -nw`
-4. Applies the emoji / VS16 width fix (Emacs ≤ 31 only; see below)
 
 ### Mouse support in `emacs -nw`
 
@@ -583,18 +582,16 @@ To confirm the terminal init ran, check that `xterm-extra-capabilities` is bound
 (boundp 'xterm-extra-capabilities)  ; => t
 ```
 
-### Emoji / VS16 width fix in `emacs -nw`
+### Emoji / VS16 width in `emacs -nw`
 
-In `emacs -nw`, Emacs's `char-width-table` follows the baseline Unicode East-Asian-Width tables, which treat U+FE0F (Variation Selector-16, the emoji-presentation selector) as width 0 and most dual text/emoji base characters (e.g. U+2328 ⌨) as width 1. A compliant terminal such as portty renders base+VS16 as a 2-column wide glyph, so Emacs's idea of the cursor position drifts away from the terminal's, garbling the display on movement/redisplay.
-
-- **Emacs ≤ 31**: no built-in fix. `portty.el` compensates automatically by telling Emacs that U+FE0F occupies a column (base 1 + VS16 1 = 2 = portty) and disabling `auto-composition-mode` so ZWJ emoji sequences don't composite into a single cell the terminal may render wider. No user configuration is needed. The equivalent manual form is:
+In `emacs -nw`, Emacs's `char-width-table` follows the baseline Unicode East-Asian-Width tables, which treat U+FE0F (Variation Selector-16, the emoji-presentation selector) as width 0 and most dual text/emoji base characters (e.g. U+2328 ⌨) as width 1. A compliant terminal such as portty renders base+VS16 as a 2-column wide glyph, so on Emacs ≤ 31 Emacs's idea of the cursor position can drift away from the terminal's, garbling the display on movement/redisplay. `portty.el` does not change Emacs's width tables; if you hit this, apply the workaround yourself:
 
 ```elisp
 (set-char-table-range char-width-table #xFE0F 1)
 (setq-default auto-composition-mode nil)
 ```
 
-- **Emacs ≥ 32**: `tty-display-emoji-force-wide` (default `t`) makes `produce_composite_glyph` emit a padding glyph for recognized emoji sequences (base + VS16/modifier/ZWJ), so Emacs and the terminal agree on 2 columns. This needs `auto-composition-mode` ON, so `portty.el` does **not** apply the ≤31 workaround on Emacs 32+.
+- **Emacs ≥ 32**: no workaround is needed. `tty-display-emoji-force-wide` (default `t`) makes `produce_composite_glyph` emit a padding glyph for recognized emoji sequences (base + VS16/modifier/ZWJ), so Emacs and the terminal agree on 2 columns. This needs `auto-composition-mode` ON, so don't apply the snippet above on Emacs 32+.
 
 Reference: `etc/NEWS` under "Improved Emoji support on text-only terminals" (Emacs 32.1); `src/term.c` `composite_glyph_is_emoji_sequence` and `produce_composite_glyph`.
 
