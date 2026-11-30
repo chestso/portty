@@ -371,7 +371,7 @@ supplies the text: `portty_app.c` elides it to the grid width, keeping the tail
 decoration flags (for example `PANEL_FLAG_NO_ACCENT`); the notification panel is
 always forced to `PANEL_FLAG_NO_CLOSE`.
 
-Panel text is a `EmbeddedTerm`, so panel content is a terminal surface and goes
+Panel text is an `EmbeddedTerm`, so panel content is a terminal surface and goes
 through the same `render_scene()` path as the grid: chrome and text composite
 into the linear frame before the single sRGB encode.
 
@@ -394,8 +394,9 @@ the client's canvas lands upscaled and blurry:
 - The one exception is iTerm2's `OSC 1337;ReportCellSize=<h>;<w>;<scale>`,
   which keeps iTerm2's defined unit: the cell in points plus device pixels per
   point. `cfr_px_logical()` survives for that report alone. The invariant is
-  `physical(16t) == ReportCellSize(logical) × scale`, and
-  `tests/test_pty_winsize.c` / `test_mouse_scale` guard the pair.
+  `physical(16t) == ReportCellSize(logical) × scale`; `test_pty_winsize` pins
+  the winsize report and `test_mouse_scale` pins the scale split, while the
+  report itself is checked with a debug script.
 
 When they disagree the same PNG renders at two sizes (`chafa --format=sixel`
 versus `--format=kitty|iterm`), or sharp on one and blurry on another.

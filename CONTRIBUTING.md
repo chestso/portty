@@ -74,8 +74,8 @@ Run these from `build/`:
 - `make install` — install to `$prefix` (default `$HOME/.local`); compiles terminfo via `tic`; on Windows, also creates a Start Menu shortcut
 - `make format` — clang-format on `src/` and `tests/`, shfmt on `scripts/`, black on `contrib/`, dprint on Markdown
 - `make bear` — produce `compile_commands.json` for clangd
-- `make regen-shaders` — recompile the GPU glyph-coverage fragment shader (requires glslangValidator)
-- `make regen-icon` — regenerate the embedded window icon PNG header from the source SVG (requires rsvg-convert)
+- `make regen-shaders` — recompile the GPU glyph-coverage fragment shader (requires glslangValidator; run it as `make -C build/src regen-shaders`)
+- `make regen-icon` — regenerate the embedded window icon PNG header from the source SVG (requires rsvg-convert; `make -C build/src regen-icon`)
 - `make dist-portable` — Windows-only: stage exe + DLLs + terminfo into a self-contained ZIP
 
 `portty_version.h` is a `BUILT_SOURCES` file: the rule runs on every build to track the current git HEAD version, and rewrites the header only when the string changes. It therefore does not exist in a fresh source tree. Besides `PORTTY_VERSION`, it carries the numeric `PORTTY_VERSION_MAJOR`/`MINOR`/`PATCH` that `src/portty.rc` embeds as the Windows `FILEVERSION`/`PRODUCTVERSION` quad; `tests/test_version.c` pins the fields against the string.
