@@ -13,6 +13,7 @@
 
 #include "backend_sdl3.h"
 #include "common.h"
+#include "native_input.h"
 #include "display_info.h"
 #include "frame_pacer.h"
 #include "os_compat.h"
@@ -255,11 +256,17 @@ struct Sdl3BackendData
     char working_dir[PATH_MAX];
     char *last_title;
 
-    bool left_button_down;
-    bool left_button_up_buffered;
-    int left_button_up_x;
-    int left_button_up_y;
-    Uint32 left_button_up_tick;
+    // A left-button drag is live: the button went down and nothing has ended
+    // it yet. This is the drag latch, not a copy of SDL's button state — the
+    // two disagree on Wayland, where SDL fabricates a release when the pointer
+    // leaves the window and then drops the real one.
+    bool left_latch;
+    // Platform input beyond SDL (docs/native-input.md). NULL where SDL's
+    // button state is trustworthy; on Wayland it is the only way to learn that
+    // the drag's button came up.
+    NativeInput *native;
+    bool native_left_down;    // the platform's view of the left button
+    bool native_release_seen; // set by the sink, consumed by the event loop
 
     float wheel_accum_y;
 
@@ -343,19 +350,174 @@ static void sdl3_scale_mouse_coords(Sdl3BackendData *d, float logical_x,
     *out_py = (int)(mouse_logical_to_px(logical_y, scale));
 }
 
-static void sdl3_flush_buffered_button_up(Sdl3BackendData *d,
-                                          TerminalBackend *term)
+// ── Pointer input funnels ────────────────────────────────────────────────
+//
+// All pointer input ends up here, whatever its source: the SDL event loop's
+// switch calls these, and so does the native input module
+// (docs/native-input.md). Coordinates are device pixels.
+
+static void sdl3_mouse_leave(Sdl3BackendData *d, TerminalBackend *term)
 {
-    if (!d->left_button_up_buffered)
-        return;
-    d->left_button_up_buffered = false;
-    d->left_button_down = false;
-    SDL_CaptureMouse(false);
-    int tmod = sdl_mod_to_term(SDL_GetModState());
-    if (portty_app_handle_mouse(d->app, d->left_button_up_x,
-                                d->left_button_up_y, 1, false, 0, tmod))
+    // The drag survives the pointer leaving; see sdl3_mouse_motion().
+    vlog("Pointer left the window\n");
+    portty_app_clear_hover(d->app);
+    float mx, my;
+    SDL_GetMouseState(&mx, &my);
+    int px, py;
+    sdl3_scale_mouse_coords(d, mx, my, &px, &py);
+    portty_app_handle_mouse_leave(d->app, px, py);
+    terminal_mark_dirty(term);
+}
+
+static void sdl3_mouse_enter(Sdl3BackendData *d, TerminalBackend *term)
+{
+    vlog("Pointer entered the window\n");
+    portty_app_handle_mouse_enter(d->app);
+    int px = -1, py = -1;
+    float mx, my;
+    if (SDL_GetMouseFocus() == d->window) {
+        SDL_GetMouseState(&mx, &my);
+        sdl3_scale_mouse_coords(d, mx, my, &px, &py);
+    }
+    if (portty_app_revalidate_hover(d->app, px, py))
         terminal_mark_dirty(term);
 }
+
+static void sdl3_mouse_wheel(Sdl3BackendData *d, TerminalBackend *term,
+                             const SDL_Event *ev)
+{
+    float dy = ev->wheel.y;
+    if (dy != 0.0f) {
+        d->wheel_accum_y += dy;
+        int whole_ticks = (int)d->wheel_accum_y;
+        if (whole_ticks != 0) {
+            d->wheel_accum_y -= (float)whole_ticks;
+            bool consumed = false;
+            int button = (whole_ticks > 0) ? 4 : 5;
+            int clicks = abs(whole_ticks);
+            int tmod = sdl_mod_to_term(SDL_GetModState());
+            int mx, my;
+            sdl3_scale_mouse_coords(d, ev->wheel.mouse_x, ev->wheel.mouse_y,
+                                    &mx, &my);
+            for (int i = 0; i < clicks && !consumed; i++)
+                consumed = portty_app_handle_pointer_button(d->app, mx, my,
+                                                            button, true, 0, tmod);
+            if (!consumed)
+                portty_app_handle_scroll(d->app, whole_ticks);
+        }
+    }
+    terminal_mark_dirty(term);
+}
+
+static void sdl3_mouse_button(Sdl3BackendData *d, TerminalBackend *term,
+                              const SDL_Event *ev)
+{
+    bool pressed = (ev->type == SDL_EVENT_MOUSE_BUTTON_DOWN);
+    int button = ev->button.button;
+    int clicks = pressed ? ev->button.clicks : 0;
+    int tmod = sdl_mod_to_term(SDL_GetModState());
+    int px, py;
+    sdl3_scale_mouse_coords(d, ev->button.x, ev->button.y, &px, &py);
+
+    if (button == 1) {
+        if (pressed) {
+            d->left_latch = true;
+            SDL_CaptureMouse(true);
+        } else if (d->native && d->native_left_down) {
+            /* SDL fabricates this release in its Wayland pointer-leave handler
+             * (SDL_waylandevents.c: pointer_handle_leave raises every pressed
+             * button) and then dedupes the real one away, so on its own the app
+             * would never learn the button came up. While the platform's own
+             * listener says the button is still down, this release is not it —
+             * the native sink delivers the real one, outside the window
+             * included. With no platform view (X11, Windows, a build without
+             * wayland-client) SDL is authoritative and the drag ends here. */
+            vlog("Ignore SDL's left-button-up: the platform still has it down\n");
+            return;
+        } else {
+            d->left_latch = false;
+            SDL_CaptureMouse(false);
+        }
+    }
+    if (portty_app_handle_pointer_button(d->app, px, py, button, pressed,
+                                         clicks, tmod))
+        terminal_mark_dirty(term);
+}
+
+static void sdl3_post_wake(void);
+
+static void sdl3_mouse_motion(Sdl3BackendData *d, TerminalBackend *term,
+                              const SDL_Event *ev)
+{
+    // The latch keeps a drag alive when SDL's own button state says otherwise:
+    // after a pointer-leave SDL reports state == 0 for every motion, so the
+    // selection would stop following the pointer as soon as it re-entered.
+    bool any_button_pressed = d->left_latch || (ev->motion.state != 0);
+    int tmod = sdl_mod_to_term(SDL_GetModState());
+    int mx, my;
+    sdl3_scale_mouse_coords(d, ev->motion.x, ev->motion.y, &mx, &my);
+    if (portty_app_handle_pointer_motion(d->app, mx, my, any_button_pressed, tmod))
+        terminal_mark_dirty(term);
+}
+
+// End a drag whose release the platform saw and SDL did not. Runs once per
+// event-loop pass, after SDL's events for that pass have been handled, so a
+// press that starts a drag is always applied before anything the native
+// stream reports.
+static void sdl3_apply_native(Sdl3BackendData *d, TerminalBackend *term)
+{
+    if (!d->native_release_seen)
+        return;
+    d->native_release_seen = false;
+    if (!d->left_latch)
+        return; // SDL's own release already ended this drag
+    vlog("Native input: ending the drag SDL lost\n");
+    d->left_latch = false;
+    SDL_CaptureMouse(false);
+    // The release carries no position, and by now the pointer is usually
+    // outside the window: the last one SDL saw is the only guess available. It
+    // decides nothing about the drag (which ends where the last motion left
+    // it) — only the cell a child in mouse-reporting mode hears about.
+    float mx, my;
+    SDL_GetMouseState(&mx, &my);
+    int px, py;
+    sdl3_scale_mouse_coords(d, mx, my, &px, &py);
+    if (portty_app_handle_pointer_button(d->app, px, py, 1, false, 0,
+                                         sdl_mod_to_term(SDL_GetModState())))
+        terminal_mark_dirty(term);
+    // A release is not a reason to believe the pointer is over the grid again:
+    // if it is not on this surface, take the hover back out with it.
+    if (SDL_GetMouseFocus() != d->window &&
+        portty_app_revalidate_hover(d->app, -1, -1))
+        terminal_mark_dirty(term);
+}
+
+// ── Native input sink ────────────────────────────────────────────────────
+//
+// Called from inside the platform's event dispatch, which on Wayland is
+// nested in SDL's own pump. Only record here; the loop applies it.
+
+static void sdl3_native_left_button(void *userdata, bool pressed)
+{
+    Sdl3BackendData *d = userdata;
+    vlog("Native input: left button %s\n", pressed ? "down" : "up");
+    d->native_left_down = pressed;
+    if (!pressed) {
+        d->native_release_seen = true;
+        sdl3_post_wake();
+    }
+}
+
+static void sdl3_native_wake(void *userdata)
+{
+    (void)userdata;
+    sdl3_post_wake();
+}
+
+static const NativeInputSink sdl3_native_sink = {
+    .left_button = sdl3_native_left_button,
+    .wake = sdl3_native_wake,
+};
 
 #include "portty_icon_png.h"
 
@@ -1311,6 +1473,9 @@ static void sdl3_destroy(PorttyBackend *self)
         d->pty_reader_thread = NULL;
     }
 
+    native_input_destroy(d->native);
+    d->native = NULL;
+
     rend_sdl3_destroy(&d->rend);
 
     if (d->timers) {
@@ -1375,6 +1540,15 @@ static void sdl3_show_window(PorttyBackend *self)
     if (d && d->window) {
         vlog("Showing window\n");
         SDL_ShowWindow(d->window);
+
+        // Platform input beyond SDL: on Wayland SDL never reports the release
+        // of a drag that leaves the window (docs/native-input.md). Registered
+        // here, not in init, so the window is mapped before the platform's
+        // event stream is dispatched by the discovery roundtrips.
+        if (!d->native) {
+            d->native = native_input_create(d->window, &sdl3_native_sink, d);
+            vlog("Native input: %s\n", d->native ? "available" : "not used");
+        }
     }
 }
 
@@ -2198,7 +2372,7 @@ static void sdl3_script_mousemove(void *user_data, int x, int y)
     Sdl3BackendData *d = (Sdl3BackendData *)user_data;
     if (!d || !d->app)
         return;
-    portty_app_handle_mouse(d->app, x, y, 0, d->script_button_down, 0, 0);
+    portty_app_handle_pointer_motion(d->app, x, y, d->script_button_down, 0);
     if (portty_app_revalidate_hover(d->app, x, y))
         terminal_mark_dirty(d->term);
 }
@@ -2211,7 +2385,7 @@ static void sdl3_script_mouse_button(void *user_data, int x, int y, int button,
         return;
     if (button == 1)
         d->script_button_down = pressed;
-    if (portty_app_handle_mouse(d->app, x, y, button, pressed, clicks, 0))
+    if (portty_app_handle_pointer_button(d->app, x, y, button, pressed, clicks, 0))
         terminal_mark_dirty(d->term);
     // Wheel not consumed by the app (no mouse tracking, pager open) is the
     // scroll path, exactly as the SDL wheel event routes it.
@@ -2991,117 +3165,25 @@ static int sdl3_run(PorttyBackend *self)
                 break;
 
             case SDL_EVENT_WINDOW_MOUSE_LEAVE:
-                portty_app_clear_hover(d->app);
-                if (d->left_button_up_buffered &&
-                    SDL_GetTicks() - d->left_button_up_tick < 100) {
-                    d->left_button_up_buffered = false;
-                    d->left_button_down = true;
-                }
-                {
-                    float mx, my;
-                    SDL_GetMouseState(&mx, &my);
-                    int px, py;
-                    sdl3_scale_mouse_coords(d, mx, my, &px, &py);
-                    portty_app_handle_mouse_leave(d->app, px, py);
-                }
-                terminal_mark_dirty(term);
+                sdl3_mouse_leave(d, term);
                 break;
 
             case SDL_EVENT_WINDOW_MOUSE_ENTER:
-                portty_app_handle_mouse_enter(d->app);
-                {
-                    int px = -1, py = -1;
-                    float mx, my;
-                    if (SDL_GetMouseFocus() == d->window) {
-                        SDL_GetMouseState(&mx, &my);
-                        sdl3_scale_mouse_coords(d, mx, my, &px, &py);
-                    }
-                    if (portty_app_revalidate_hover(d->app, px, py))
-                        terminal_mark_dirty(term);
-                }
+                sdl3_mouse_enter(d, term);
                 break;
 
             case SDL_EVENT_MOUSE_WHEEL:
-            {
-                float dy = event.wheel.y;
-                if (dy != 0.0f) {
-                    d->wheel_accum_y += dy;
-                    int whole_ticks = (int)d->wheel_accum_y;
-                    if (whole_ticks != 0) {
-                        d->wheel_accum_y -= (float)whole_ticks;
-                        bool consumed = false;
-                        int button = (whole_ticks > 0) ? 4 : 5;
-                        int clicks = abs(whole_ticks);
-                        int tmod = sdl_mod_to_term(SDL_GetModState());
-                        int mx, my;
-                        sdl3_scale_mouse_coords(d, event.wheel.mouse_x,
-                                                event.wheel.mouse_y, &mx, &my);
-                        for (int i = 0; i < clicks && !consumed; i++) {
-                            consumed = portty_app_handle_mouse(
-                                d->app, mx, my, button, true, 0, tmod);
-                        }
-                        if (!consumed)
-                            portty_app_handle_scroll(d->app, whole_ticks);
-                    }
-                }
-                terminal_mark_dirty(term);
+                sdl3_mouse_wheel(d, term, &event);
                 break;
-            }
 
             case SDL_EVENT_MOUSE_BUTTON_DOWN:
             case SDL_EVENT_MOUSE_BUTTON_UP:
-            {
-                bool pressed = (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN);
-                int button = event.button.button;
-                int clicks = pressed ? event.button.clicks : 0;
-                int tmod = sdl_mod_to_term(SDL_GetModState());
-                int px, py;
-                sdl3_scale_mouse_coords(d, event.button.x, event.button.y, &px, &py);
-
-                // Flush any buffered button-up from a previous event
-                sdl3_flush_buffered_button_up(d, term);
-                if (button == 1) {
-                    if (pressed) {
-                        d->left_button_down = true;
-                        SDL_CaptureMouse(true);
-                        if (portty_app_handle_mouse(d->app,
-                                                    px, py, button,
-                                                    pressed, clicks, tmod)) {
-                            terminal_mark_dirty(term);
-                        }
-                    } else {
-                        d->left_button_up_buffered = true;
-                        d->left_button_up_x = px;
-                        d->left_button_up_y = py;
-                        d->left_button_up_tick = SDL_GetTicks();
-                        d->left_button_down = false;
-                    }
-                } else {
-                    if (portty_app_handle_mouse(d->app,
-                                                px, py, button,
-                                                pressed, clicks, tmod)) {
-                        terminal_mark_dirty(term);
-                    }
-                }
+                sdl3_mouse_button(d, term, &event);
                 break;
-            }
 
             case SDL_EVENT_MOUSE_MOTION:
-            {
-                sdl3_flush_buffered_button_up(d, term);
-                bool any_button_pressed = (event.motion.state != 0);
-                int tmod = sdl_mod_to_term(SDL_GetModState());
-                if (d->left_button_down)
-                    any_button_pressed = true;
-                int mx, my;
-                sdl3_scale_mouse_coords(d, event.motion.x, event.motion.y, &mx, &my);
-                if (portty_app_handle_mouse(d->app, mx, my,
-                                            0, any_button_pressed,
-                                            0, tmod)) {
-                    terminal_mark_dirty(term);
-                }
+                sdl3_mouse_motion(d, term, &event);
                 break;
-            }
 
             default:
                 break;
@@ -3120,8 +3202,8 @@ static int sdl3_run(PorttyBackend *self)
             d->flood_paused = false;
         }
 
-        // Flush buffered button-up if no more events pending
-        sdl3_flush_buffered_button_up(d, term);
+        // Apply a release the platform saw and SDL did not.
+        sdl3_apply_native(d, term);
 
         // Age and prune deferred-clipboard entries (event-based: once per
         // wake, matching the Wayland use-after-free workaround that requires

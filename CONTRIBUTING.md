@@ -30,17 +30,18 @@ Use `--enable-release` for an optimized build or `--enable-debug` for unsanitize
 
 ## Helper scripts
 
-| Script                           | Purpose                                                                          |
-| -------------------------------- | -------------------------------------------------------------------------------- |
-| `scripts/profile.sh`             | Build with `-pg`, run a benchmark, write `profile-report.txt`                    |
-| `scripts/ref-png.sh T OUT`       | Generate reference PNG of TEXT using hb-view                                     |
-| `scripts/ref-layers.sh T P`      | Export each COLR v1 paint layer as `<P>_layer00.png` etc.                        |
-| `scripts/colr_layers.py`         | Export individual COLR v1 paint layers as PNG (Python fonttools + blackrenderer) |
-| `scripts/pty_record.py`          | Record PTY traffic from a child process (debug feature-detect probes)            |
-| `scripts/build-ucrt64.sh`        | Build natively on Windows (MSYS2 UCRT64)                                         |
-| `scripts/make-dist-zip.sh`       | Assemble a portable Windows ZIP (called by `make dist-portable`)                 |
-| `scripts/install-shortcut.ps1`   | Install a Start Menu shortcut for Portty on Windows (called by `make install`)   |
-| `scripts/uninstall-shortcut.ps1` | Uninstall the Start Menu shortcut (called by `make uninstall`)                   |
+| Script                           | Purpose                                                                                                                        |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `scripts/profile.sh`             | Build with `-pg`, run a benchmark, write `profile-report.txt`                                                                  |
+| `scripts/ref-png.sh T OUT`       | Generate reference PNG of TEXT using hb-view                                                                                   |
+| `scripts/ref-layers.sh T P`      | Export each COLR v1 paint layer as `<P>_layer00.png` etc.                                                                      |
+| `scripts/colr_layers.py`         | Export individual COLR v1 paint layers as PNG (Python fonttools + blackrenderer)                                               |
+| `scripts/pty_record.py`          | Record PTY traffic from a child process (debug feature-detect probes)                                                          |
+| `scripts/build-ucrt64.sh`        | Build natively on Windows (MSYS2 UCRT64)                                                                                       |
+| `scripts/make-dist-zip.sh`       | Assemble a portable Windows ZIP (called by `make dist-portable`)                                                               |
+| `scripts/install-shortcut.ps1`   | Install a Start Menu shortcut for Portty on Windows (called by `make install`)                                                 |
+| `scripts/uninstall-shortcut.ps1` | Uninstall the Start Menu shortcut (called by `make uninstall`)                                                                 |
+| `scripts/wayland-drag-e2e.py`    | End-to-end check that a Wayland drag ends on the button release (drives the real pointer through Mutter's RemoteDesktop D-Bus) |
 
 ## Architecture
 

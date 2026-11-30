@@ -1,11 +1,23 @@
 # Known Issues
 
-## Wayland: mouse release not detected after dragging out of and back into the window
+## Wayland: selection stops updating while the pointer is outside the window
 
-On Wayland, when the pointer crosses the window border during a selection drag, the compositor sends `wl_pointer.leave` and SDL synthesizes a `BUTTON_UP` event — even though the physical button is still held. portty detects this border artifact and keeps the drag alive so the selection continues to update when the pointer re-enters the window.
+While a selection drag is live and the pointer is outside the content surface,
+the compositor sends no coordinates: the selection pins to the last cell it
+reached, and it follows the pointer again only once the pointer is back over
+the surface. The drag itself survives the excursion, and the button release
+ends it wherever the pointer happens to be — `src/native_input_wayland.c` reads
+the button from `wl_pointer` directly because SDL cannot (see
+`docs/native-input.md`).
 
-However, after the border crossing, SDL has lost all button state (`SDL_GetMouseState` and `SDL_GetGlobalMouseState` both return 0). When the user physically releases the button inside the window, no `BUTTON_UP` event is delivered because SDL already thinks the button is up. The selection drag stays active and continues to follow the mouse until a **click** (starts a new selection, clearing the old one) or a **copy** (right-click or `Ctrl+C`) resets it.
+There is no client-side way around the missing coordinates.
+`SDL_WINDOW_MOUSE_CAPTURE` is set for the whole drag (`capture=1` in the SDL
+event stream), so SDL is not clamping them either. Confining the pointer with
+`zwp_pointer_constraints_v1` (`SDL_SetWindowMouseGrab` on Wayland) does keep
+the coordinates flowing — the cursor then stops at the window edge instead of
+leaving — but it also takes away the ability to move the pointer out of the
+window during a drag, which is not an acceptable trade.
 
-This is a fundamental Wayland protocol limitation ([SDL issue #14980](https://github.com/libsdl-org/SDL/issues/14980), closed as "not our bug"), not a portty bug. The compositor only sends pointer events for surfaces the application owns, and once `wl_pointer.leave` fires, the button state is irrecoverably lost.
-
-**Workaround**: Click anywhere to cancel the stuck selection, then click and drag to start a new one. Right-click copies the current selection and clears it.
+Guarded by `test_portty_app`'s `test_drag_survives_leaving_the_window`, and end
+to end by `scripts/wayland-drag-e2e.py`, which drives a real pointer through
+Mutter's RemoteDesktop D-Bus.

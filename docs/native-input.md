@@ -1,0 +1,228 @@
+# Native input beyond SDL3 (`native_<platform>.c`)
+
+Status: implemented (2026-12), verified end to end on Mutter/Wayland.
+Scope: `src/native_input.h`, `src/native_input_wayland.c`, `src/native_input_none.c`,
+`src/backend_sdl3.c`, `src/portty_app.{c,h}`, `configure.ac`, `src/Makefile.am`.
+
+## Why this exists
+
+SDL is not the only possible source of input, and on some platforms it is not a
+sufficient one. This module is the place where portty talks to the platform
+directly when SDL cannot express something. It starts with exactly one
+capability that SDL provably cannot deliver on Wayland: **the left button's real
+state while a selection drag is live.**
+
+### The bug it fixes
+
+Press, drag out of the window, come back, release: the selection keeps following
+the pointer forever. The release is never seen.
+
+`WAYLAND_DEBUG=1` on such a drag (content surface `#38`, libdecor title-bar
+subsurface `#57`) shows the compositor doing the right thing:
+
+```
+wl_pointer#45.button(42253, 272, 1)                    press
+wl_pointer#45.motion(93003114, 600, 111)
+wl_pointer#45.leave(42254, wl_surface#38)              leave the content surface
+wl_pointer#45.enter(42255, wl_surface#57, 600, 28)     enter the title bar
+wl_pointer#45.motion(93003116, 600, 28)
+wl_pointer#45.leave(42256, wl_surface#57)
+wl_pointer#45.enter(42257, wl_surface#38, 600, -69)    back to the content surface
+wl_pointer#45.motion(93003116, 600, -69)
+wl_pointer#45.button(42258, 272, 0)                    release
+```
+
+SDL eats the tail of it: `SDL_waylandevents.c:pointer_handle_leave()` sets
+`seat->pointer.focus = NULL` and raises every pressed button (a fabricated
+release), the `enter` for libdecor's surface is discarded because SDL does not
+own that surface, and the real `button(released)` is then deduped by
+`SDL_PrivateSendMouseButton()` ("Ignore this event, no state change"). The
+application never learns that the button came up.
+
+The coordinates in that tail are a separate story and are **not** needed: while
+the pointer is outside the window the selection legitimately sits at the window
+edge, and SDL delivers motion normally again as soon as the pointer is back over
+the surface. What is missing is the button state.
+
+### The fabricated release has no distinguishing timestamp
+
+The fabricated release cannot be filtered out by its timestamp. The event is
+pushed by `pointer_handle_leave()`, which calls `SDL_SendMouseButton(0, …)`, but
+`SDL_PushEvent()` fills a zero timestamp in with the current time — so what
+arrives looks entirely normal (SDL 3.4.20: a drag that crosses into the title bar
+delivers `ts=4471915720`). Nothing in the event says it was fabricated.
+
+What does say so is the platform's own button state, which is the whole point of
+this module: while `wl_pointer.button` still has the button down, an SDL release
+is not news.
+
+Also worth knowing when reproducing this: dragging _off_ the window into another
+application's window does **not** send `leave` while the button is held — the
+implicit grab keeps every event on the grab surface — so the bug does not
+reproduce that way. It needs the pointer to cross into a different surface of the
+same client: up into libdecor's title bar.
+
+## Design
+
+One narrow interface, one implementation per platform, selected at build time.
+
+### Interface — `src/native_input.h`
+
+```c
+typedef struct
+{
+    // The left button state, straight from the platform. Sent for presses and
+    // releases; portty only acts on the release (SDL owns drag initiation:
+    // click counting, modifiers, panel hit-testing, link clicks).
+    void (*left_button)(void *ud, bool pressed);
+    // Break a blocked SDL_WaitEvent so the loop runs a pass and applies it.
+    void (*wake)(void *ud);
+} NativeInputSink;
+
+typedef struct NativeInput NativeInput;
+
+// NULL when the platform has nothing to add (wrong video driver, compositor
+// without a seat/pointer, or no wayland-client at build time).
+NativeInput *native_input_create(SDL_Window *window, const NativeInputSink *sink,
+                                 void *ud);
+void native_input_destroy(NativeInput *self);
+```
+
+Two callbacks, two functions. No event structs, no queues, no coordinate space
+to agree on. A future capability (out-of-window motion for drag-autoscroll,
+tablet pressure, XKB keysyms) is an additive callback, not a redesign.
+
+### Wayland implementation — `src/native_input_wayland.c`
+
+- `wl_display*` from `SDL_PROP_WINDOW_WAYLAND_DISPLAY_POINTER`.
+- Bind our own `wl_seat` → `wl_pointer` from the display registry. A second
+  `wl_pointer` on the same seat is legal and gets the full stream; SDL's own is
+  untouched, so nothing in SDL changes behaviour.
+- Keep the proxies on the display's **default queue**: `Wayland_PumpEvents`
+  already ends in `wl_display_dispatch_pending()`, so our listener runs during
+  SDL's normal pump. libwayland's "one reader per display" rule stays with SDL;
+  no extra queue, fd, thread or poll set.
+- The two `wl_display_roundtrip()` calls needed for discovery run from
+  `sdl3_show_window()`, after the window is mapped and before the event loop —
+  the same place SDL does roundtrips of its own. They block for one round trip.
+- Listener: `button` → if `BTN_LEFT`, `sink->left_button(ud, pressed != 0)`.
+  Nothing else is subscribed to; `motion`, `enter`/`leave`, axis and frame are
+  not in the listener struct.
+- The sink is called from inside `wl_display_dispatch_pending()`, i.e. nested in
+  SDL's pump, so it must not call back into the backend. It records a flag and
+  calls `wake`; the backend applies it at the end of the pass.
+
+### `src/native_input_none.c`
+
+Selected when `wayland-client` is unavailable or the platform is not Wayland:
+`native_input_create()` returns NULL, `destroy()` is a no-op. This is the
+template for `native_input_win32.c` / `native_input_cocoa.c`: same header, same sink, chosen
+by an automake conditional.
+
+### Backend integration — `src/backend_sdl3.c`
+
+`Sdl3BackendData` gains:
+
+```c
+NativeInput *native;      // NULL when the platform has nothing to add
+bool native_left_down;    // the platform's view of the left button
+bool native_release_seen; // a release arrived during the last pump
+bool left_latch;          // a drag is live: the press happened, nothing ended it
+```
+
+- `sdl3_native_left_button(ud, pressed)`: record `native_left_down`; on a
+  release also set `native_release_seen` and `sdl3_post_wake()`.
+- SDL motion: `left_down` is `left_latch || <SDL's motion state>`. The latch is
+  the drag's own state, not a copy of SDL's button state — after a pointer-leave
+  SDL reports `state == 0` for every motion, and the drag has to keep following
+  the pointer anyway (see `test_drag_survives_leaving_the_window`).
+- SDL left-button-up: with a native module present and the platform still
+  reporting the button down, this is SDL's fabricated release and is ignored.
+  Otherwise SDL is authoritative and ends the drag — which is what every
+  non-Wayland platform and a build without `wayland-client` rely on.
+- `sdl3_apply_native()`, once per event-loop pass: if a release arrived and the
+  latch is still set (SDL never delivered one), end the drag through
+  `portty_app_handle_pointer_button(…, 1, false, …)`. It goes through the app
+  rather than clearing state directly because a child in mouse-reporting mode
+  must hear about the release too; the position is SDL's last known one, which
+  only decides the cell that child is told about. If the pointer is no longer
+  over the surface, the hover it resurrects is cleared again.
+
+`-v` narrates the decisions: `Native input: left button down|up`,
+`Ignore SDL's left-button-up: the platform still has it down`,
+`Native input: ending the drag SDL lost`, and `Pointer entered|left the window`.
+
+### Application API
+
+`portty_app_handle_mouse(app, px, py, button, pressed, clicks, mod)` overloads
+`button == 0` for motion — an invitation to get it wrong, and this change adds no
+new caller shape to justify it. It splits into two entry points over the same
+implementation:
+
+```c
+bool portty_app_handle_pointer_motion(PorttyApp *app, int px, int py,
+                                      bool left_down, int mod);
+bool portty_app_handle_pointer_button(PorttyApp *app, int px, int py,
+                                      int button, bool pressed, int clicks, int mod);
+```
+
+Call sites: `backend_sdl3.c` (SDL events and the script harness's synthetic
+mouse), `tests/test_portty_app.c`.
+
+### No release deferral
+
+The backend applies a release as soon as it has one; it never holds one back to
+see whether a `leave` follows. A release at the window edge ends the implicit
+grab, so the leave is guaranteed and a cancel-on-leave rule throws away exactly
+the releases that matter.
+
+Pointer handling lives in the funnels in `backend_sdl3.c` —
+`sdl3_mouse_motion()`, `sdl3_mouse_button()`, `sdl3_mouse_leave()`,
+`sdl3_mouse_enter()` — and the switch in `sdl3_run()` only dispatches to them.
+
+## Build
+
+- `configure.ac`: `PKG_CHECK_MODULES([WAYLAND_CLIENT], [wayland-client], ...)`
+  on Linux only, `AM_CONDITIONAL([HAVE_WAYLAND_CLIENT], ...)`,
+  `AC_DEFINE(PORTTY_HAVE_WAYLAND_CLIENT)`.
+- `src/Makefile.am`: `NATIVE_INPUT_SOURCE = native_input_wayland.c` or `native_input_none.c`,
+  added to `portty_SOURCES` (SDL-facing), with `$(WAYLAND_CLIENT_CFLAGS)` in
+  `portty_CFLAGS` and `$(WAYLAND_CLIENT_LIBS)` in `portty_LDADD`.
+
+## Behaviour matrix
+
+| situation                               | behaviour                                                                                                                                                                                                                               |
+| --------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| no wayland-client, X11, Windows, macOS  | `native_input_create()` → NULL; SDL's release is authoritative. Correct on X11/Windows/macOS; on Wayland without `wayland-client` a drag that crosses into the title bar ends there instead of at the release (degraded, still no hang) |
+| compositor without a seat pointer       | `create()` → NULL, same as above                                                                                                                                                                                                        |
+| no pointer capability on the bound seat | `create()` → NULL, same as above                                                                                                                                                                                                        |
+| drag crosses into libdecor's title bar  | SDL's fabricated release is ignored; the drag survives; the platform's release ends it                                                                                                                                                  |
+| pointer off the window into another app | no `leave` is sent while the button is held; SDL delivers the release normally, drag ends                                                                                                                                               |
+| pointer leaves the content surface      | drag survives; the selection pins at the surface edge; resumes when the pointer is back over it                                                                                                                                         |
+| release outside the surface             | caught by the native listener, drag ends                                                                                                                                                                                                |
+| release inside the surface              | SDL delivers it, or the native one does — the latch makes it idempotent, the drag ends once                                                                                                                                             |
+
+## Testing
+
+1. `tests/test_portty_app.c::test_drag_survives_leaving_the_window` — press,
+   drag, leave, re-enter, motion extends the selection, release ends it, later
+   motion does not. This is the app-side contract; the backend's decision rule
+   lives in the SDL event loop and is covered end to end instead.
+2. End to end, no human, verified both ways (it fails with the fix removed):
+   `scripts/wayland-drag-e2e.py`. `Mutter.RemoteDesktop`'s D-Bus drives a real
+   pointer, and the driver closes the loop on portty's own `-v` log, so it
+   needs to know nothing about where the compositor put the window:
+
+   - sweep the pointer with 120 px relative steps until
+     `Pointer entered the window` appears (a huge negative motion first clamps
+     to the top-left corner, which calibrates the origin; deltas are 1:1)
+   - walk up in 30 px steps until `Pointer left the window`: that is the top of
+     the content surface, with libdecor's title bar above it
+   - press, walk up into the title bar, walk back down, release
+   - move a few cells away and `dumpstate`
+   - the selection's `end_row` must still be the release row
+
+   The `-v` log then reads: `left button down`, `Ignore SDL's left-button-up:
+   the platform still has it down`, `Pointer left/entered`, `left button up`,
+   `Native input: ending the drag SDL lost`. It moves the real pointer, so it
+   is not part of `make check`.

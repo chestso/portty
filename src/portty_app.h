@@ -109,8 +109,14 @@ void portty_app_paste_clipboard(PorttyApp *app);
 void portty_app_handle_drop(PorttyApp *app, const char *const *paths, size_t n);
 // Dropped text pastes like clipboard text (line endings normalized).
 void portty_app_handle_drop_text(PorttyApp *app, const char *text);
-bool portty_app_handle_mouse(PorttyApp *app, int px, int py,
-                             int button, bool pressed, int clicks, int mod);
+// Pointer input. Motion is reported separately from buttons because motion
+// carries no button identity — only whether a button (the left one) is held —
+// and the windowing layer may report motion and buttons from different sources
+// (see docs/native-input.md).
+bool portty_app_handle_pointer_motion(PorttyApp *app, int px, int py,
+                                      bool left_down, int mod);
+bool portty_app_handle_pointer_button(PorttyApp *app, int px, int py,
+                                      int button, bool pressed, int clicks, int mod);
 void portty_app_handle_scroll(PorttyApp *app, int delta);
 void portty_app_handle_resize(PorttyApp *app, int pixel_w, int pixel_h);
 // The window moved to a display with another scale factor: the fonts are

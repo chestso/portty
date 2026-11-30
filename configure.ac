@@ -161,6 +161,24 @@ AS_CASE([$portty_backend],
 AM_CONDITIONAL([BACKEND_SDL3], [test "x$portty_backend" = xsdl3])
 AC_SUBST([portty_backend])
 
+# Native input beyond SDL3 (docs/native-input.md). Wayland keeps the pointer
+# grabbed to the surface that took the press, so the button release is
+# delivered even when the pointer is outside the window — but SDL drops it and
+# fabricates a release instead, so the drag never ends. With wayland-client we
+# can follow wl_pointer.button ourselves. Optional: without it portty falls
+# back to SDL's button state, as on every other platform.
+have_wayland_client=no
+AS_IF([test "x$host_windows" = "xno" && test "x$host_macos" = "xno"], [
+  PKG_CHECK_MODULES([WAYLAND_CLIENT], [wayland-client], [
+    have_wayland_client=yes
+    AC_DEFINE([PORTTY_HAVE_WAYLAND_CLIENT], [1],
+              [Define when the native input module talks to Wayland directly])
+  ], [
+    AC_MSG_NOTICE([wayland-client not found — native Wayland pointer input disabled])
+  ])
+])
+AM_CONDITIONAL([HAVE_WAYLAND_CLIENT], [test "x$have_wayland_client" = "xyes"])
+
 # The QOI single-header library (used by the frame recorder's qoi_writer.c)
 # lives in third_party/qoi/qoi.h. It is fetched by scripts/fetch-qoi.sh and
 # is required by both backends. Auto-fetch it at configure time if missing

@@ -388,7 +388,7 @@ static void test_output_revalidation_clears_stale_hint(void)
     static const char link[] =
         "\x1b]8;;https://example.com/x\x1b\\LINK\x1b]8;;\x1b\\";
     terminal_process_input(term, link, strlen(link));
-    portty_app_handle_mouse(&app, 5, 3, 0, false, 0, 0);
+    portty_app_handle_pointer_motion(&app, 5, 3, false, 0);
     ASSERT_TRUE(terminal_hovered_hyperlink(term) != 0);
     ASSERT_TRUE(g_state.panel_show_called);
     ASSERT_EQ(g_state.panel_show_id, PANEL_ID_LINK_HINT);
@@ -431,7 +431,7 @@ static void test_clear_hover_after_scrolling_output(void)
     static const char link[] =
         "\x1b]8;;https://example.com/x\x1b\\LINK\x1b]8;;\x1b\\";
     terminal_process_input(term, link, strlen(link));
-    portty_app_handle_mouse(&app, 5, 3, 0, false, 0, 0);
+    portty_app_handle_pointer_motion(&app, 5, 3, false, 0);
     ASSERT_TRUE(terminal_hovered_hyperlink(term) != 0);
     ASSERT_EQ(g_state.set_cursor_shape, PORTTY_CURSOR_POINTER);
 
@@ -462,7 +462,7 @@ static void test_feed_terminal_revalidates_after_output(void)
     static const char link[] =
         "\x1b]8;;https://example.com/x\x1b\\LINK\x1b]8;;\x1b\\";
     portty_app_feed_terminal(&app, link, strlen(link));
-    portty_app_handle_mouse(&app, 5, 3, 0, false, 0, 0);
+    portty_app_handle_pointer_motion(&app, 5, 3, false, 0);
     ASSERT_TRUE(terminal_hovered_hyperlink(term) != 0);
 
     static const char plain[] = "\x1b[H\x1b[2Kplain";
@@ -490,7 +490,7 @@ static void test_resize_clears_link_hover(void)
     static const char link[] =
         "\x1b]8;;https://example.com/x\x1b\\LINK\x1b]8;;\x1b\\";
     terminal_process_input(term, link, strlen(link));
-    portty_app_handle_mouse(&app, 5, 3, 0, false, 0, 0);
+    portty_app_handle_pointer_motion(&app, 5, 3, false, 0);
     ASSERT_TRUE(terminal_hovered_hyperlink(term) != 0);
 
     g_state.panel_hide_called = false;
@@ -517,7 +517,7 @@ static void test_mouse_mode_clears_link_hover(void)
     static const char link[] =
         "\x1b]8;;https://example.com/x\x1b\\LINK\x1b]8;;\x1b\\";
     terminal_process_input(term, link, strlen(link));
-    portty_app_handle_mouse(&app, 5, 3, 0, false, 0, 0);
+    portty_app_handle_pointer_motion(&app, 5, 3, false, 0);
     ASSERT_TRUE(terminal_hovered_hyperlink(term) != 0);
 
     // The child turns on "any-event" mouse reporting.
@@ -783,7 +783,7 @@ static void test_panel_hover_on_motion(void)
     // Motion over a panel close button: hover is set and reported changed.
     g_state.hit_test_id = 3;
     g_state.hit_test_close = true;
-    bool changed = portty_app_handle_mouse(&app, 100, 50, 0, false, 0, 0);
+    bool changed = portty_app_handle_pointer_motion(&app, 100, 50, false, 0);
     ASSERT_TRUE(changed);
     ASSERT_EQ(app.hovered_panel_id, 3);
     ASSERT_EQ(g_state.panel_set_hover_calls, 1);
@@ -792,7 +792,7 @@ static void test_panel_hover_on_motion(void)
 
     // Motion off the close button: hover is cleared.
     g_state.hit_test_close = false;
-    changed = portty_app_handle_mouse(&app, 100, 50, 0, false, 0, 0);
+    changed = portty_app_handle_pointer_motion(&app, 100, 50, false, 0);
     ASSERT_TRUE(changed);
     ASSERT_EQ(app.hovered_panel_id, 0);
     ASSERT_EQ(g_state.panel_set_hover_calls, 2);
@@ -800,7 +800,7 @@ static void test_panel_hover_on_motion(void)
     ASSERT_FALSE(g_state.hover_set_value);
 
     // Motion with no change: no redundant backend calls.
-    changed = portty_app_handle_mouse(&app, 100, 50, 0, false, 0, 0);
+    changed = portty_app_handle_pointer_motion(&app, 100, 50, false, 0);
     ASSERT_FALSE(changed);
     ASSERT_EQ(g_state.panel_set_hover_calls, 2);
 
@@ -816,15 +816,53 @@ static void test_panel_hover_click_hides_and_resets(void)
     // Hover the close button...
     g_state.hit_test_id = 3;
     g_state.hit_test_close = true;
-    portty_app_handle_mouse(&app, 100, 50, 0, false, 0, 0);
+    portty_app_handle_pointer_motion(&app, 100, 50, false, 0);
     ASSERT_EQ(app.hovered_panel_id, 3);
 
     // ...then click it: panel hides and hover state resets.
-    bool changed = portty_app_handle_mouse(&app, 100, 50, 1, true, 1, 0);
+    bool changed = portty_app_handle_pointer_button(&app, 100, 50, 1, true, 1, 0);
     ASSERT_TRUE(changed);
     ASSERT_TRUE(g_state.panel_hide_called);
     ASSERT_EQ(g_state.panel_hide_id, 3);
     ASSERT_EQ(app.hovered_panel_id, 0);
+
+    destroy_key_mock_term(term);
+}
+
+/* A selection drag that leaves the window and comes back must keep following
+ * the pointer. The compositor stops sending coordinates while the pointer is
+ * physically outside the surface, so the drag has to survive that gap; only
+ * the button release may end it. */
+static void test_drag_survives_leaving_the_window(void)
+{
+    reset_state();
+    TerminalBackend *term = create_key_mock_term();
+    ASSERT_NOT_NULL(term);
+    PorttyApp app = { .term = term, .backend = &g_stub_backend };
+
+    // Press on row 1, column 2 (the stub reports 10x6 px cells), drag to 6.
+    portty_app_handle_pointer_button(&app, 25, 9, 1, true, 1, 0);
+    ASSERT_TRUE(app.drag_in_progress);
+    portty_app_handle_pointer_motion(&app, 65, 9, true, 0);
+    ASSERT_TRUE(terminal_selection_active(term));
+    ASSERT_EQ(cfr_selection_get(term_cfr_get_cfr_term(term))->end.col, 6);
+
+    // The pointer leaves the window: no motion arrives and the leave must not
+    // end the drag.
+    portty_app_handle_mouse_leave(&app, 799, 9);
+    ASSERT_TRUE(app.drag_in_progress);
+    ASSERT_TRUE(terminal_selection_active(term));
+
+    // Back inside: the selection follows the pointer again.
+    portty_app_handle_mouse_enter(&app);
+    portty_app_handle_pointer_motion(&app, 115, 9, true, 0);
+    ASSERT_EQ(cfr_selection_get(term_cfr_get_cfr_term(term))->end.col, 11);
+
+    // Only the release ends the drag; motion afterwards leaves it alone.
+    portty_app_handle_pointer_button(&app, 115, 9, 1, false, 0, 0);
+    ASSERT_FALSE(app.drag_in_progress);
+    portty_app_handle_pointer_motion(&app, 205, 9, false, 0);
+    ASSERT_EQ(cfr_selection_get(term_cfr_get_cfr_term(term))->end.col, 11);
 
     destroy_key_mock_term(term);
 }
@@ -837,7 +875,7 @@ static void test_clear_hover_clears_panel_hover(void)
 
     g_state.hit_test_id = 3;
     g_state.hit_test_close = true;
-    portty_app_handle_mouse(&app, 100, 50, 0, false, 0, 0);
+    portty_app_handle_pointer_motion(&app, 100, 50, false, 0);
     ASSERT_EQ(app.hovered_panel_id, 3);
 
     // clear_hover (focus lost, scroll, leave) must also drop panel hover.
@@ -1125,7 +1163,7 @@ static void test_pager_wheel_declines_to_the_scroll_path(void)
     ASSERT_NOT_NULL(g_state.overlay);
 
     // Wheel up: not consumed, and no scroll happened behind the app's back.
-    ASSERT_FALSE(portty_app_handle_mouse(&app, 100, 50, 4, true, 0, 0));
+    ASSERT_FALSE(portty_app_handle_pointer_button(&app, 100, 50, 4, true, 0, 0));
     ASSERT_EQ(g_state.scroll_calls, 0);
 
     // The fall-through scroll path moves the overlay, not the shell's grid.
@@ -1136,13 +1174,13 @@ static void test_pager_wheel_declines_to_the_scroll_path(void)
     ASSERT_TRUE(g_state.scroll_term != term);
 
     // Wheel down declines the same way, with the opposite direction.
-    ASSERT_FALSE(portty_app_handle_mouse(&app, 100, 50, 5, true, 0, 0));
+    ASSERT_FALSE(portty_app_handle_pointer_button(&app, 100, 50, 5, true, 0, 0));
     portty_app_handle_scroll(&app, -1);
     ASSERT_EQ(g_state.scroll_calls, 2);
     ASSERT_EQ(g_state.scroll_delta, -SCROLL_LINES_PER_TICK);
 
     // Buttons stay modal: a click in the pager never reaches the shell.
-    ASSERT_TRUE(portty_app_handle_mouse(&app, 100, 50, 1, true, 1, 0));
+    ASSERT_TRUE(portty_app_handle_pointer_button(&app, 100, 50, 1, true, 1, 0));
 
     pager_destroy(app.pager);
     destroy_key_mock_term(term);
@@ -1173,6 +1211,7 @@ int main(int argc, char *argv[])
     RUN_TEST(test_panel_hover_on_motion);
     RUN_TEST(test_panel_hover_click_hides_and_resets);
     RUN_TEST(test_clear_hover_clears_panel_hover);
+    RUN_TEST(test_drag_survives_leaving_the_window);
 
     // Keypress-during-selection behavior
     RUN_TEST(test_keypress_does_not_clear_selection);

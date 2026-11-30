@@ -925,8 +925,12 @@ void portty_app_handle_scroll(PorttyApp *app, int delta)
     app->backend->scroll(app->backend, app->term, delta * SCROLL_LINES_PER_TICK);
 }
 
-bool portty_app_handle_mouse(PorttyApp *app, int pixel_x, int pixel_y,
-                             int button, bool pressed, int clicks, int mod)
+// The one pointer event implementation. `button == 0` means "motion": the
+// caller is reporting a position, and `pressed` carries whether the left
+// button is held. Every other value is a button event (1 left, 2 middle,
+// 3 right, 4/5 wheel). Only the two wrappers below may call it.
+static bool app_pointer_event(PorttyApp *app, int pixel_x, int pixel_y,
+                              int button, bool pressed, int clicks, int mod)
 {
     app->hover_x = pixel_x;
     app->hover_y = pixel_y;
@@ -1141,6 +1145,18 @@ bool portty_app_handle_mouse(PorttyApp *app, int pixel_x, int pixel_y,
     }
 
     return hover_changed;
+}
+
+bool portty_app_handle_pointer_motion(PorttyApp *app, int px, int py,
+                                      bool left_down, int mod)
+{
+    return app_pointer_event(app, px, py, 0, left_down, 0, mod);
+}
+
+bool portty_app_handle_pointer_button(PorttyApp *app, int px, int py,
+                                      int button, bool pressed, int clicks, int mod)
+{
+    return app_pointer_event(app, px, py, button, pressed, clicks, mod);
 }
 
 void portty_app_feed_terminal(void *app_ptr, const char *data, size_t len)
