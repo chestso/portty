@@ -1,5 +1,5 @@
 /*
- * portty — Frame pacer
+ * portty — Frame pacer: animation pacing against the display refresh cadence
  *
  * SPDX-License-Identifier: MIT
  * Copyright (c) 2026 Thomas Christensen

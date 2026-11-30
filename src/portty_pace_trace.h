@@ -1,5 +1,5 @@
 /*
- * portty — Present-pacing trace
+ * portty — Present-pacing trace interface
  *
  * SPDX-License-Identifier: MIT
  * Copyright (c) 2026 Thomas Christensen

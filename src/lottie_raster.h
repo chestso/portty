@@ -1,5 +1,5 @@
 /*
- * portty — Host-side Lottie software rasterizer
+ * portty — Host-side Lottie software rasterizer interface
  *
  * SPDX-License-Identifier: MIT
  * Copyright (c) 2026 Thomas Christensen
