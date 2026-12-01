@@ -356,4 +356,3 @@ make -C build/src regen-icon    # needs rsvg-convert
 
 - Open a pull request against `master`.
 - Ensure `make check` passes and run `make format` before committing.
-- **A tracked file must never reference an untracked one.** A document named by `README.md`, `ARCHITECTURE.md`, `BUGS.md`, a source comment, `configure.ac` or `Makefile.am` is part of the tree the tarball ships, so it has to be in `git ls-files`. Check before committing with `git status --ignored --porcelain` and `git grep -n "docs/"`; a path an ignore rule hides needs `git add -f`. The same holds for generated assets a source references.
