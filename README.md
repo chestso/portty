@@ -523,6 +523,12 @@ RIS return to the configured values.
 
 Boolean values accept `true`/`false`, `yes`/`no`, or `1`/`0`. Lines starting with `#` or `;` are comments.
 
+### Colors
+
+The default 16-color ANSI palette is [Dracula](https://draculatheme.com) (per the [official spec](https://draculatheme.com/spec)), provided by coffer. The default terminal background is pitch-black (`#000000`), separate from the palette's AnsiBlack. An application can override any indexed entry at run time with OSC 4 (and restore it with OSC 104); the built-in values are what coffer's `cfr_default_palette_rgb()` reports.
+
+`foreground`, `background` and `cursor_color` set the non-indexed default colors; every other entry comes from the palette above.
+
 ## Emoji Rendering Paradigm
 
 portty uses [coffer](https://github.com/chestso/coffer) for terminal emulation and cell management, including UAX #11 + UAX #29 grapheme-cluster width computation. See coffer's README for details on width handling, continuation cells, and grapheme storage.
@@ -693,13 +699,12 @@ portty -- plotty animation.json
 
 Thomas Christensen
 
-## Acknowledgments
+## Credits
 
-The default 16-color ANSI palette is [Dracula](https://draculatheme.com) (per the [official spec](https://draculatheme.com/spec)), provided by coffer. The default terminal background is pitch-black (`#000000`), separate from the palette's AnsiBlack. An application can override any indexed entry at run time with OSC 4 (and restore it with OSC 104); the built-in values are what coffer's `cfr_default_palette_rgb()` reports.
+Third-party libraries portty builds against, all under permissive licenses:
 
-Single-header third-party libraries, fetched automatically at configure time:
-
-- [QOI](https://github.com/phoboslab/qoi) — "Quite OK Image" format by Dominic Szablewski (MIT). Used by the frame recorder's QOI writer; the header is downloaded to `third_party/qoi/` by `scripts/fetch-qoi.sh`, pinned to a specific commit since upstream has no version tags.
+- [QOI](https://github.com/phoboslab/qoi) — "Quite OK Image" format by Dominic Szablewski (MIT). Used by the frame recorder's QOI writer; the single header is downloaded to `third_party/qoi/` by `scripts/fetch-qoi.sh`, pinned to a specific commit since upstream has no version tags.
+- [ThorVG](https://github.com/thorvg/thorvg) — vector graphics engine from the ThorVG project, originally by Samsung Electronics (MIT). Portty links `thorvg-1` and rasterizes Lottie frames on its CPU canvas, with coffer supplying the parsed JSON, frame selection and placements; `--disable-lottie` builds without it.
 
 ## License
 
