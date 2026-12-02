@@ -101,6 +101,21 @@ def test_plain_mode_reads_the_same_path(clock) -> None:
     assert term.loads and term.texts
 
 
+def test_attract_mode_moves_the_paddle_under_the_ball() -> None:
+    game = make_game()
+    game.launch()
+    game.ball_x = 400.0
+    game.vy = 200.0  # falling on the right
+    before = game.paddle_x
+
+    cli._autopilot(game)
+    assert game.steer == 1
+    for _ in range(5):
+        game.update(0.05)
+        cli._autopilot(game)
+    assert game.paddle_x > before
+
+
 def test_layout_keeps_the_hud_inside_the_screen() -> None:
     layout = Layout.fit(80, 24)
     assert layout.arena_rows + 3 <= 24

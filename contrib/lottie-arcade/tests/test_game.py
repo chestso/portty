@@ -181,16 +181,32 @@ def test_opposite_keys_cancel_out() -> None:
     assert game.steer == 1
 
 
-def test_paddle_stays_inside_the_field() -> None:
+def test_direct_steering_does_not_expire() -> None:
+    """Attract mode drives the paddle directly: no key, no repeat window."""
+    game = Game(rng=random.Random(7))
+    start = game.paddle_x
+    game.steer_directly(1)
+    for _ in range(10):  # half a second, far past HOLD_WINDOW
+        game.update(0.05)
+    assert game.paddle_x > start
+
+    game.steer_directly(0)
+    stopped = game.paddle_x
+    game.update(0.5)
+    assert game.paddle_x == stopped
+
+
+def test_paddle_comes_to_rest_at_the_walls() -> None:
     game = Game(rng=random.Random(4))
     game.steer_directly(-1)
     for _ in range(30):
         game.update(0.05)
-    assert game.paddle_x >= FIELD_LEFT
+    assert game.paddle_x == FIELD_LEFT + 2.0  # the clamp, not just "inside"
+
     game.steer_directly(1)
-    for _ in range(60):
+    for _ in range(40):
         game.update(0.05)
-    assert game.paddle_x + PADDLE_W <= DESIGN_W - FIELD_LEFT
+    assert game.paddle_x == DESIGN_W - FIELD_LEFT - PADDLE_W - 2.0
 
 
 def test_paused_state_is_frozen() -> None:

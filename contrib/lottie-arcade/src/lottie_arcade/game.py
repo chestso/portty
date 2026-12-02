@@ -132,6 +132,10 @@ class Game:
     # terminal without it, one entry expires after HOLD_WINDOW.
     steering: set[str] = field(default_factory=set)
     release_support: bool = False
+    # True while `steering` came from a key press that has to expire on its own
+    # because the terminal reports no releases. Direct drives (attract mode)
+    # and release-reported holds are exact and never expire.
+    steering_expires: bool = False
     hold_timer: float = 0.0
 
     ball_x: float = DESIGN_W / 2
@@ -200,10 +204,12 @@ class Game:
         """A steering key went down (or repeated)."""
         if self.release_support:
             self.steering.add(key)
+            self.steering_expires = False
         else:
             # No releases from this terminal: keep the repeat window as the
             # best available model of "still held". A repeat renews it.
             self.steering = {key}
+            self.steering_expires = True
             self.hold_timer = HOLD_WINDOW
         self.dirty = True
 
@@ -211,6 +217,7 @@ class Game:
         """A steering key came up: the terminal reports releases."""
         self.release_support = True
         self.steering.discard(key)
+        self.steering_expires = False
         self.hold_timer = 0.0
         self.dirty = True
 
@@ -222,6 +229,7 @@ class Game:
             self.steering = {"left"}
         else:
             self.steering = set()
+        self.steering_expires = False
         self.hold_timer = 0.0
         self.dirty = True
 
@@ -250,7 +258,7 @@ class Game:
         if self.phase is Phase.PAUSED:
             return
 
-        if self.steering and not self.release_support:
+        if self.steering_expires and self.steering:
             self.hold_timer -= dt
             if self.hold_timer <= 0.0:
                 self.steering.clear()
