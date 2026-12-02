@@ -569,16 +569,54 @@ static void test_clear_then_revalidate_no_link(void)
 
 // ---- Real coffer terminal for keypress-during-selection tests ----
 
+static char g_emit_buf[256];
+static size_t g_emit_len = 0;
+
+static void on_emit(const char *data, size_t len, void *user)
+{
+    (void)user;
+    if (g_emit_len + len >= sizeof(g_emit_buf))
+        return;
+    memcpy(g_emit_buf + g_emit_len, data, len);
+    g_emit_len += len;
+    g_emit_buf[g_emit_len] = '\0';
+}
+
+static void clear_emit(void)
+{
+    g_emit_len = 0;
+    g_emit_buf[0] = '\0';
+}
+
+/* A terminal with no key mock: what the engine actually writes goes into
+ * g_emit_buf, so the wire format can be asserted. */
+static TerminalBackend *create_emit_term(void)
+{
+    CfrConfig cfg = CFR_CONFIG_DEFAULTS;
+    cfg.rows = 24;
+    cfg.cols = 80;
+    cfg.cell_w_px = 10;
+    cfg.cell_h_px = 6;
+    TerminalBackend *term = term_cfr_new(&cfg);
+    if (term)
+        terminal_set_output_callback(term, on_emit, NULL);
+    clear_emit();
+    return term;
+}
+
 static int mock_send_key_call_count = 0;
 static int mock_last_key_sent = 0;
 static int mock_last_mod_sent = 0;
+static CfrKeyEvent mock_last_key_event = CFR_KEY_PRESS;
 
-static void mock_send_key(TerminalBackend *term, int key, int mod)
+static void mock_send_key_event(TerminalBackend *term, int key, int mod,
+                                CfrKeyEvent event)
 {
     (void)term;
     mock_send_key_call_count++;
     mock_last_key_sent = key;
     mock_last_mod_sent = mod;
+    mock_last_key_event = event;
 }
 
 static TerminalBackend *create_key_mock_term(void)
@@ -590,7 +628,7 @@ static TerminalBackend *create_key_mock_term(void)
     cfg.cell_h_px = 6;
     TerminalBackend *term = term_cfr_new(&cfg);
     if (term)
-        term->send_key = mock_send_key;
+        term->send_key_event = mock_send_key_event;
     return term;
 }
 
@@ -1047,6 +1085,122 @@ static void test_ctrl_shift_f8_resets_terminal(void)
     destroy_key_mock_term(term);
 }
 
+/* A release or repeat only ever reaches the child: the host's own chords
+ * fire once, on the press. */
+
+/* Releasing Ctrl+Shift+C must not copy again, and must not consume the
+ * selection the press left behind. */
+static void test_release_does_not_repeat_the_copy(void)
+{
+    reset_state();
+    TerminalBackend *term = create_key_mock_term();
+    PorttyApp app = { .term = term, .backend = &g_stub_backend };
+
+    terminal_selection_start(term, 5, 10, TERM_SELECT_WORD);
+    ASSERT_TRUE(terminal_selection_active(term));
+
+    KeyboardResult r = portty_app_handle_key_event(
+        &app, TERM_KEY_NONE, TERM_MOD_CTRL | TERM_MOD_SHIFT, 'C',
+        CFR_KEY_RELEASE);
+    ASSERT_TRUE(r.handled);
+    ASSERT_TRUE(terminal_selection_active(term));
+    ASSERT_STR_EQ(g_state.clipboard_text, ""); // nothing copied on release
+
+    destroy_key_mock_term(term);
+}
+
+/* Releasing Ctrl+Delete must not pop the keyboard stack a second time. */
+static void test_release_does_not_reset_input_state(void)
+{
+    reset_state();
+    TerminalBackend *term = create_key_mock_term();
+    PorttyApp app = { .term = term, .backend = &g_stub_backend };
+
+    terminal_process_input(term, "\x1b[>1u", 6);
+    ASSERT_EQ(terminal_get_kitty_kb_flags(term), 1);
+
+    KeyboardResult r = portty_app_handle_key_event(
+        &app, TERM_KEY_DEL, TERM_MOD_CTRL, 0, CFR_KEY_RELEASE);
+    ASSERT_TRUE(r.handled);
+    ASSERT_EQ(terminal_get_kitty_kb_flags(term), 1); // still pushed
+    ASSERT_FALSE(g_state.notify_called);
+
+    destroy_key_mock_term(term);
+}
+
+/* Releasing Ctrl+Shift+F8 must not clear the screen. */
+static void test_release_does_not_reset_the_terminal(void)
+{
+    reset_state();
+    TerminalBackend *term = create_key_mock_term();
+    PorttyApp app = { .term = term, .backend = &g_stub_backend };
+
+    terminal_process_input(term, "hello", 5);
+    KeyboardResult r = portty_app_handle_key_event(
+        &app, TERM_KEY_F8, TERM_MOD_CTRL | TERM_MOD_SHIFT, 0, CFR_KEY_RELEASE);
+    ASSERT_TRUE(r.handled);
+
+    TerminalCell cell;
+    ASSERT_EQ(terminal_get_cell(term, 0, 0, &cell), 0);
+    ASSERT_EQ(cell.cp, (uint32_t)'h');
+    ASSERT_FALSE(g_state.notify_called);
+
+    destroy_key_mock_term(term);
+}
+
+/* With `CSI > 2 u` pushed by the child, a release and a repeat carry the
+ * kitty event sub-field in their modifier parameter. */
+static void test_key_events_carry_the_event_subfield(void)
+{
+    reset_state();
+    TerminalBackend *term = create_emit_term();
+    PorttyApp app = { .term = term, .backend = &g_stub_backend };
+
+    terminal_process_input(term, "\x1b[>2u", 6);
+
+    clear_emit();
+    portty_app_handle_key_event(&app, TERM_KEY_UP, TERM_MOD_NONE, 0,
+                                CFR_KEY_PRESS);
+    ASSERT_STR_EQ(g_emit_buf, "\x1b[A");
+
+    clear_emit();
+    portty_app_handle_key_event(&app, TERM_KEY_UP, TERM_MOD_NONE, 0,
+                                CFR_KEY_REPEAT);
+    ASSERT_STR_EQ(g_emit_buf, "\x1b[1;1:2A");
+
+    clear_emit();
+    portty_app_handle_key_event(&app, TERM_KEY_UP, TERM_MOD_NONE, 0,
+                                CFR_KEY_RELEASE);
+    ASSERT_STR_EQ(g_emit_buf, "\x1b[1;1:3A");
+
+    destroy_key_mock_term(term);
+}
+
+/* Without the flag the child never sees a release: a key that produces text
+ * or a legacy byte has no event form, and inventing one would produce
+ * sequences no application asked for. */
+static void test_release_is_silent_without_the_flag(void)
+{
+    reset_state();
+    TerminalBackend *term = create_emit_term();
+    PorttyApp app = { .term = term, .backend = &g_stub_backend };
+
+    clear_emit();
+    portty_app_handle_key_event(&app, TERM_KEY_UP, TERM_MOD_NONE, 0,
+                                CFR_KEY_RELEASE);
+    ASSERT_EQ(g_emit_len, (size_t)0);
+
+    /* A plain text key: its press is text, so a release has nothing to say
+     * even with the flag pushed. */
+    terminal_process_input(term, "\x1b[>2u", 6);
+    clear_emit();
+    portty_app_handle_key_event(&app, TERM_KEY_NONE, TERM_MOD_NONE, 'q',
+                                CFR_KEY_RELEASE);
+    ASSERT_EQ(g_emit_len, (size_t)0);
+
+    destroy_key_mock_term(term);
+}
+
 static void test_ctrl_shift_f7_notifies_dump_failure(void)
 {
     reset_state();
@@ -1222,6 +1376,11 @@ int main(int argc, char *argv[])
     // State dump notification
     RUN_TEST(test_ctrl_shift_f7_notifies_dump_result);
     RUN_TEST(test_ctrl_shift_f7_notifies_dump_failure);
+    RUN_TEST(test_release_does_not_repeat_the_copy);
+    RUN_TEST(test_release_does_not_reset_input_state);
+    RUN_TEST(test_release_does_not_reset_the_terminal);
+    RUN_TEST(test_key_events_carry_the_event_subfield);
+    RUN_TEST(test_release_is_silent_without_the_flag);
     RUN_TEST(test_ctrl_delete_resets_input_state);
     RUN_TEST(test_ctrl_shift_f8_resets_terminal);
 

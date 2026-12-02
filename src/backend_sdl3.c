@@ -2725,6 +2725,124 @@ static void sdl3_input_side_effects(Sdl3BackendData *d, RendererSdl3Data *rend,
     terminal_mark_dirty(term);
 }
 
+/* Key names the `sdl-key` script command accepts: only the keys portty turns
+ * into escape codes, since the rest arrive as text through SDL_EVENT_TEXT_INPUT
+ * and a synthetic event for them would prove nothing. */
+static const struct
+{
+    const char *name;
+    SDL_Keycode key;
+    SDL_Scancode scancode;
+} script_keys[] = {
+    { "enter", SDLK_RETURN, SDL_SCANCODE_RETURN },
+    { "tab", SDLK_TAB, SDL_SCANCODE_TAB },
+    { "escape", SDLK_ESCAPE, SDL_SCANCODE_ESCAPE },
+    { "backspace", SDLK_BACKSPACE, SDL_SCANCODE_BACKSPACE },
+    { "left", SDLK_LEFT, SDL_SCANCODE_LEFT },
+    { "right", SDLK_RIGHT, SDL_SCANCODE_RIGHT },
+    { "up", SDLK_UP, SDL_SCANCODE_UP },
+    { "down", SDLK_DOWN, SDL_SCANCODE_DOWN },
+    { "home", SDLK_HOME, SDL_SCANCODE_HOME },
+    { "end", SDLK_END, SDL_SCANCODE_END },
+    { "insert", SDLK_INSERT, SDL_SCANCODE_INSERT },
+    { "delete", SDLK_DELETE, SDL_SCANCODE_DELETE },
+    { "pageup", SDLK_PAGEUP, SDL_SCANCODE_PAGEUP },
+    { "pagedown", SDLK_PAGEDOWN, SDL_SCANCODE_PAGEDOWN },
+    { "f1", SDLK_F1, SDL_SCANCODE_F1 },
+    { "f2", SDLK_F2, SDL_SCANCODE_F2 },
+    { "f3", SDLK_F3, SDL_SCANCODE_F3 },
+    { "f4", SDLK_F4, SDL_SCANCODE_F4 },
+    { "f5", SDLK_F5, SDL_SCANCODE_F5 },
+    { "f6", SDLK_F6, SDL_SCANCODE_F6 },
+    { "f7", SDLK_F7, SDL_SCANCODE_F7 },
+    { "f8", SDLK_F8, SDL_SCANCODE_F8 },
+    { "f9", SDLK_F9, SDL_SCANCODE_F9 },
+    { "f10", SDLK_F10, SDL_SCANCODE_F10 },
+    { "f11", SDLK_F11, SDL_SCANCODE_F11 },
+    { "f12", SDLK_F12, SDL_SCANCODE_F12 },
+};
+
+/* Post a key event to the platform queue, so the loop runs its own
+ * SDL_EVENT_KEY_DOWN/UP case rather than calling the handler directly. */
+static bool sdl3_script_key_event(void *ud, const char *name, bool down)
+{
+    Sdl3BackendData *d = ud;
+    size_t i;
+
+    for (i = 0; i < sizeof(script_keys) / sizeof(script_keys[0]); i++)
+        if (strcmp(script_keys[i].name, name) == 0)
+            break;
+    if (i == sizeof(script_keys) / sizeof(script_keys[0]))
+        return false;
+
+    SDL_Event ev;
+    SDL_zero(ev);
+    ev.type = down ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
+    ev.key.windowID = d->window ? SDL_GetWindowID(d->window) : 0;
+    ev.key.scancode = script_keys[i].scancode;
+    ev.key.key = script_keys[i].key;
+    ev.key.mod = SDL_GetModState();
+    ev.key.down = down;
+    SDL_PushEvent(&ev);
+    return true;
+}
+
+/* Resolve an SDL key event to the identity portty forwards to the child: a
+ * mapped special key, or a printable codepoint when Ctrl or Alt is held.
+ * Plain text keys resolve to nothing — their text arrives as
+ * SDL_EVENT_TEXT_INPUT, and text has no repeat or release. */
+static bool sdl_resolve_key(const SDL_KeyboardEvent *ev, int *term_key,
+                            uint32_t *codepoint)
+{
+    *term_key = TERM_KEY_NONE;
+    *codepoint = 0;
+    for (int i = 0; i < (int)(sizeof(key_map) / sizeof(key_map[0])); i++) {
+        if (key_map[i].sdl_key == (int)ev->key) {
+            *term_key = key_map[i].term_key;
+            return true;
+        }
+    }
+    if ((ev->mod & (SDL_KMOD_CTRL | SDL_KMOD_ALT)) && ev->scancode != 0) {
+        SDL_Keycode resolved = SDL_GetKeyFromScancode(
+            ev->scancode, ev->mod & SDL_KMOD_SHIFT, false);
+        if (resolved >= 32 && resolved < 127) {
+            uint32_t cp = (uint32_t)resolved;
+            if (cp >= 'A' && cp <= 'Z' && !(ev->mod & SDL_KMOD_SHIFT))
+                cp = cp - 'A' + 'a';
+            *codepoint = cp;
+            return true;
+        }
+    }
+    return false;
+}
+
+/* Hand one key event to the application and act on what it asked for. */
+static void sdl_dispatch_key(Sdl3BackendData *d, RendererSdl3Data *rend,
+                             TerminalBackend *term, const SDL_KeyboardEvent *ev,
+                             CfrKeyEvent event)
+{
+    int term_key = TERM_KEY_NONE;
+    uint32_t codepoint = 0;
+    if (!sdl_resolve_key(ev, &term_key, &codepoint))
+        return;
+
+    KeyboardResult result = portty_app_handle_key_event(
+        d->app, term_key, sdl_mod_to_term(ev->mod), codepoint, event);
+
+    if (result.request_quit) {
+        SDL_SetAtomicInt(&d->quit_requested, 1);
+    } else if (result.force_redraw) {
+        terminal_mark_dirty(term);
+    } else if (result.handled || result.len > 0) {
+        sdl3_input_side_effects(d, rend, term);
+        if (result.len > 0 && !result.handled && d->pty) {
+            ssize_t written = pty_write(d->pty, result.data, result.len);
+            if (written < 0)
+                vlog("PTY write failed: %s\n", strerror(errno));
+        }
+    }
+}
+
 static void sdl3_drop_batch_clear(Sdl3BackendData *d)
 {
     for (size_t i = 0; i < d->drop_count; i++)
@@ -2812,6 +2930,8 @@ static int sdl3_run(PorttyBackend *self)
             .renderdump_path_buf = d->renderdump_path,
             .mousemove_fn = sdl3_script_mousemove,
             .mousemove_ud = d,
+            .key_event_fn = sdl3_script_key_event,
+            .key_event_ud = d,
             .mouse_button_fn = sdl3_script_mouse_button,
             .mouse_button_ud = d,
             .drop_fn = sdl3_script_drop,
@@ -3008,47 +3128,14 @@ static int sdl3_run(PorttyBackend *self)
                 break;
 
             case SDL_EVENT_KEY_DOWN:
-            {
-                int sdl_key = event.key.key;
-                int sdl_mod = event.key.mod;
-                int scancode = event.key.scancode;
-                int tmod = sdl_mod_to_term(sdl_mod);
-                KeyboardResult result = { 0 };
-
-                int term_key = TERM_KEY_NONE;
-                for (int i = 0; i < (int)(sizeof(key_map) / sizeof(key_map[0])); i++) {
-                    if (key_map[i].sdl_key == sdl_key) {
-                        term_key = key_map[i].term_key;
-                        break;
-                    }
-                }
-
-                if (term_key != TERM_KEY_NONE) {
-                    result = portty_app_handle_key(d->app, term_key, tmod, 0);
-                } else if ((sdl_mod & (SDL_KMOD_CTRL | SDL_KMOD_ALT)) && scancode != 0) {
-                    SDL_Keycode resolved = SDL_GetKeyFromScancode(scancode, sdl_mod & SDL_KMOD_SHIFT, false);
-                    if (resolved >= 32 && resolved < 127) {
-                        uint32_t cp = (uint32_t)resolved;
-                        if (cp >= 'A' && cp <= 'Z' && !(sdl_mod & SDL_KMOD_SHIFT))
-                            cp = cp - 'A' + 'a';
-                        result = portty_app_handle_key(d->app, TERM_KEY_NONE, tmod, cp);
-                    }
-                }
-
-                if (result.request_quit) {
-                    SDL_SetAtomicInt(&d->quit_requested, 1);
-                } else if (result.force_redraw) {
-                    terminal_mark_dirty(term);
-                } else if (result.handled || (result.len > 0)) {
-                    sdl3_input_side_effects(d, rend, term);
-                    if (result.len > 0 && !result.handled && d->pty) {
-                        ssize_t written = pty_write(d->pty, result.data, result.len);
-                        if (written < 0)
-                            vlog("PTY write failed: %s\n", strerror(errno));
-                    }
-                }
+                sdl_dispatch_key(d, rend, term, &event.key,
+                                 event.key.repeat ? CFR_KEY_REPEAT
+                                                  : CFR_KEY_PRESS);
                 break;
-            }
+
+            case SDL_EVENT_KEY_UP:
+                sdl_dispatch_key(d, rend, term, &event.key, CFR_KEY_RELEASE);
+                break;
 
             case SDL_EVENT_TEXT_INPUT:
                 if (!(SDL_GetModState() & (SDL_KMOD_CTRL | SDL_KMOD_ALT))) {

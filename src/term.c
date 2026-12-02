@@ -302,18 +302,30 @@ void terminal_set_output_callback(TerminalBackend *term, TerminalOutputCallback 
     term->set_output_callback(term, cb, user);
 }
 
+void terminal_send_key_event(TerminalBackend *term, int key, int mod,
+                             CfrKeyEvent event)
+{
+    if (!term || !term->send_key_event)
+        return;
+    term->send_key_event(term, key, mod, event);
+}
+
+void terminal_send_char_event(TerminalBackend *term, uint32_t codepoint, int mod,
+                              CfrKeyEvent event)
+{
+    if (!term || !term->send_char_event)
+        return;
+    term->send_char_event(term, codepoint, mod, event);
+}
+
 void terminal_send_key(TerminalBackend *term, int key, int mod)
 {
-    if (!term || !term->send_key)
-        return;
-    term->send_key(term, key, mod);
+    terminal_send_key_event(term, key, mod, CFR_KEY_PRESS);
 }
 
 void terminal_send_char(TerminalBackend *term, uint32_t codepoint, int mod)
 {
-    if (!term || !term->send_char)
-        return;
-    term->send_char(term, codepoint, mod);
+    terminal_send_char_event(term, codepoint, mod, CFR_KEY_PRESS);
 }
 
 void terminal_reset_input_state(TerminalBackend *term)

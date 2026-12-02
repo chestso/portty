@@ -28,7 +28,7 @@ struct PorttyScript
 static const char *const EXT_NAMES[] = {
     "screendump", "renderdump", "dumpstate", "record-start",
     "record-stop", "panel", "panel_hide", "mousemove",
-    "mousedown", "mouseup", "winsize", "display-scale",
+    "mousedown", "mouseup", "sdl-key", "winsize", "display-scale",
     "assert-hover", "assert-no-hover", "diag", "present-held",
     "drop", "drop-text", NULL
 };
@@ -406,6 +406,29 @@ static bool exec_ext(void *ud, const char *name, const char *args,
         }
         ext->mouse_button_fn(ext->mouse_button_ud, x, y, button,
                              strcmp(name, "mousedown") == 0, clicks);
+        return true;
+    }
+
+    if (strcmp(name, "sdl-key") == 0) {
+        char direction[16] = { 0 };
+        char key[32] = { 0 };
+        if (sscanf(buf, "%15s %31s", direction, key) != 2 ||
+            (strcmp(direction, "down") != 0 &&
+             strcmp(direction, "up") != 0)) {
+            fprintf(stderr, "[%d] sdl-key: requires down|up KEY\n", line);
+            *fatal = true;
+            return false;
+        }
+        if (!ext->key_event_fn) {
+            fprintf(stderr, "[%d] sdl-key: not supported\n", line);
+            return true;
+        }
+        if (!ext->key_event_fn(ext->key_event_ud, key,
+                               strcmp(direction, "down") == 0)) {
+            fprintf(stderr, "[%d] sdl-key: unknown key '%s'\n", line, key);
+            *fatal = true;
+            return false;
+        }
         return true;
     }
 

@@ -12,7 +12,7 @@
  * UI-specific extension commands into it:
  *
  *   screendump, renderdump, dumpstate, record-start, record-stop,
- *   panel, panel_hide, mousemove, mousedown, mouseup, winsize,
+ *   panel, panel_hide, mousemove, mousedown, mouseup, sdl-key, winsize,
  *   display-scale, assert-hover, assert-no-hover, diag, present-held,
  *   drop, drop-text
  */
@@ -58,6 +58,12 @@ typedef struct
     void (*mouse_button_fn)(void *ud, int x, int y, int button,
                             bool pressed, int clicks);
     void *mouse_button_ud;
+
+    /* Synthetic key events, posted through the platform's own event queue
+     * so the real SDL_EVENT_KEY_DOWN/UP path runs (NULL = unsupported).
+     * Returns false for a name the backend does not know. */
+    bool (*key_event_fn)(void *ud, const char *key, bool down);
+    void *key_event_ud;
 
     /* Synthetic drag-and-drop (NULL = unsupported). */
     void (*drop_fn)(void *ud, const char *const *paths, size_t n);

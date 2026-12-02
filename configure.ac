@@ -200,7 +200,7 @@ PKG_CHECK_MODULES([FREETYPE], [freetype2])
 PKG_CHECK_MODULES([HARFBUZZ], [harfbuzz >= 2.0])
 PKG_CHECK_MODULES([LIBPNG], [libpng])
 dnl 0.21.0 splits image damage from grid damage (CfrCallbacks.image_damage).
-PKG_CHECK_MODULES([COFFER], [coffer >= 0.21.0])
+PKG_CHECK_MODULES([COFFER], [coffer >= 0.22.0])
 
 dnl Lottie vector rasterization belongs to the host. coffer supplies the
 dnl JSON, frame and placement; portty rasterizes it with ThorVG's CPU canvas.

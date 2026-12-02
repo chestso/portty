@@ -100,6 +100,12 @@ void portty_app_bell(void *user_data);
 // Input handlers called by backends.
 KeyboardResult portty_app_handle_key(PorttyApp *app, int term_key,
                                      int mod, uint32_t codepoint);
+// A press, repeat or release. Repeats and releases only ever reach the child:
+// a release must not fire a second Ctrl+Shift+C copy or pop the keyboard
+// stack again, and the pager treats a repeat as more of the same key.
+KeyboardResult portty_app_handle_key_event(PorttyApp *app, int term_key,
+                                           int mod, uint32_t codepoint,
+                                           CfrKeyEvent event);
 KeyboardResult portty_app_handle_text(PorttyApp *app, const char *text);
 // Paste the clipboard into the PTY, bracketed when the child enabled
 // bracketed paste. Ignored while the pager overlay is up.

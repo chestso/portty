@@ -247,6 +247,14 @@ struct TerminalBackend
     // Keyboard input via terminal emulator (handles DECCKM, modifiers, etc.)
     void (*send_key)(TerminalBackend *term, int key, int mod);
     void (*send_char)(TerminalBackend *term, uint32_t codepoint, int mod);
+    // Press, repeat and release. The engine emits nothing for an event the
+    // protocol cannot express (no `CSI > 2 u` from the child, or a key whose
+    // encoding has no modifiers field), so a backend forwards every release
+    // it sees and lets the engine decide.
+    void (*send_key_event)(TerminalBackend *term, int key, int mod,
+                           CfrKeyEvent event);
+    void (*send_char_event)(TerminalBackend *term, uint32_t codepoint, int mod,
+                            CfrKeyEvent event);
 
     // Reset the input-protocol state: kitty keyboard flags,
     // modifyOtherKeys, application cursor/keypad modes, mouse and focus
@@ -446,6 +454,10 @@ enum
 
 void terminal_send_key(TerminalBackend *term, int key, int mod);
 void terminal_send_char(TerminalBackend *term, uint32_t codepoint, int mod);
+void terminal_send_key_event(TerminalBackend *term, int key, int mod,
+                             CfrKeyEvent event);
+void terminal_send_char_event(TerminalBackend *term, uint32_t codepoint, int mod,
+                              CfrKeyEvent event);
 
 // Reset the input-protocol state (kitty keyboard flags, modifyOtherKeys,
 // application cursor/keypad modes, mouse and focus reporting). The screen

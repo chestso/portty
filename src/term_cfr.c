@@ -1052,37 +1052,22 @@ static CfrKey map_key(int key)
     }
 }
 
-static void cfr_back_send_key(TerminalBackend *term, int key, int mod)
+static CfrMods to_cfr_mods(int mod)
 {
-    CfrBackendData *d = term->backend_data;
-    if (!d)
-        return;
-    CfrMods mods = 0;
+    CfrMods mods = CFR_MOD_NONE;
     if (mod & TERM_MOD_SHIFT)
         mods |= CFR_MOD_SHIFT;
     if (mod & TERM_MOD_ALT)
         mods |= CFR_MOD_ALT;
     if (mod & TERM_MOD_CTRL)
         mods |= CFR_MOD_CTRL;
-    cfr_send_key(d->vt, map_key(key), mods);
+    return mods;
 }
 
-static void cfr_back_send_char(TerminalBackend *term, uint32_t cp, int mod)
+/* Encode one codepoint as UTF-8; returns the byte count. */
+static size_t cp_to_utf8(uint32_t cp, char buf[4])
 {
-    CfrBackendData *d = term->backend_data;
-    if (!d)
-        return;
-    CfrMods mods = 0;
-    if (mod & TERM_MOD_SHIFT)
-        mods |= CFR_MOD_SHIFT;
-    if (mod & TERM_MOD_ALT)
-        mods |= CFR_MOD_ALT;
-    if (mod & TERM_MOD_CTRL)
-        mods |= CFR_MOD_CTRL;
-
-    /* Encode the codepoint as UTF-8 and send as text. */
-    char buf[4];
-    int n = 0;
+    size_t n = 0;
     if (cp < 0x80) {
         buf[n++] = (char)cp;
     } else if (cp < 0x800) {
@@ -1098,7 +1083,37 @@ static void cfr_back_send_char(TerminalBackend *term, uint32_t cp, int mod)
         buf[n++] = (char)(0x80 | ((cp >> 6) & 0x3F));
         buf[n++] = (char)(0x80 | (cp & 0x3F));
     }
-    cfr_send_text(d->vt, buf, n, mods);
+    return n;
+}
+
+static void cfr_back_send_key_event(TerminalBackend *term, int key, int mod,
+                                    CfrKeyEvent event)
+{
+    CfrBackendData *d = term->backend_data;
+    if (!d)
+        return;
+    cfr_send_key_event(d->vt, map_key(key), to_cfr_mods(mod), event);
+}
+
+static void cfr_back_send_char_event(TerminalBackend *term, uint32_t cp, int mod,
+                                     CfrKeyEvent event)
+{
+    CfrBackendData *d = term->backend_data;
+    if (!d)
+        return;
+    char buf[4];
+    size_t n = cp_to_utf8(cp, buf);
+    cfr_send_text_event(d->vt, buf, n, to_cfr_mods(mod), event);
+}
+
+static void cfr_back_send_key(TerminalBackend *term, int key, int mod)
+{
+    cfr_back_send_key_event(term, key, mod, CFR_KEY_PRESS);
+}
+
+static void cfr_back_send_char(TerminalBackend *term, uint32_t cp, int mod)
+{
+    cfr_back_send_char_event(term, cp, mod, CFR_KEY_PRESS);
 }
 
 static void cfr_back_start_paste(TerminalBackend *term)
@@ -1220,6 +1235,8 @@ TerminalBackend terminal_backend_cfr = {
     .set_output_callback = cfr_back_set_output_callback,
     .send_key = cfr_back_send_key,
     .send_char = cfr_back_send_char,
+    .send_key_event = cfr_back_send_key_event,
+    .send_char_event = cfr_back_send_char_event,
     .reset_input_state = cfr_back_reset_input_state,
     .reset = cfr_back_reset,
     .get_kitty_kb_flags = cfr_back_get_kitty_kb_flags,

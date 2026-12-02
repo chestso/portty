@@ -285,6 +285,15 @@ arrives, never deferred to see whether a leave follows. Builds without
 wayland-client compile `native_input_none.c`. Evidence and the protocol
 details: [docs/native-input.md](docs/native-input.md).
 
+**Key releases.** The legacy encoding has a byte per key, not an event per
+key, so "the key is still down" has no representation and programs read
+autorepeat instead — an XKB setting, not a clock. portty forwards SDL's
+key-up as the kitty keyboard protocol's release event (`CFR_KEY_RELEASE`)
+whenever a program has pushed _Report event types_ (`CSI > 2 u`); coffer
+owns the decision about which keys can express it and emits nothing for the
+rest. Shortcuts never fire on a release: `Ctrl+Shift+C` copies once, on the
+press, and a release cannot pop the keyboard stack or reset the terminal.
+
 **Terminal reset.** A TUI that enables the kitty keyboard protocol
 (`CSI > flags u`) and dies without popping it leaves every `Ctrl`+key encoded as
 `CSI 97;5u` and `Enter` dead, so the shell looks like it is echoing escape

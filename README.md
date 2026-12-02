@@ -28,7 +28,7 @@ Currently ships with coffer (terminal), SDL3 (renderer/platform), FreeType/HarfB
 - OSC 4/104 palette overrides — set, query and reset the 256 indexed colors; indexed SGR colors resolve through the live palette, so an override repaints existing text and scrollback
 - XTWINOPS (CSI `t`) — reports text-area size in cells (mode 18), pixels (mode 14), and cell size (mode 16)
 - XTVERSION (CSI `> q`) — reports `portty` as the terminal name, for TUIs that feature-detect by querying it
-- Kitty keyboard protocol — push/pop/set/query plus Disambiguate and Report-all flags
+- Kitty keyboard protocol — push/pop/set/query plus Disambiguate, Report-all and Report event types (press, repeat, release) flags
 - Working-directory tracking — OSC 7 (`file://` URI) and OSC 9;9 (ConEmu protocol)
 - Window title — OSC 0/2 parsing
 - Damage accumulation — flushed once per frame into a single dirty signal
@@ -211,26 +211,27 @@ One command per line. Lines starting with `#` and blank lines are ignored. The `
 
 #### portty UI commands
 
-| Command                                                               | Description                                                                                                                                      |
-| --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `screendump <path>`                                                   | Save the presented framebuffer as PNG (reads the backbuffer after the frame is presented)                                                        |
-| `renderdump <path>`                                                   | Render the terminal scene offscreen to PNG: fresh render pass, trimmed to content bounds, no panels/cursor; while the pager is open, its content |
-| `dumpstate [path]`                                                    | Write the full terminal state as JSON (default location, or `path`; `-` = stdout)                                                                |
-| `present-held`                                                        | Re-present the cached scene with one blit; fails when no scene is cached                                                                         |
-| `diag`                                                                | Open the diagnostics report in the internal pager                                                                                                |
-| `record-start <dir> [fps]`                                            | Start frame recording to directory at the target FPS (default 30), QOI format                                                                    |
-| `record-stop`                                                         | Stop frame recording and close the manifest                                                                                                      |
-| `panel <id> <col> <row> <cols> <rows> "title" "body" [level] [flags]` | Show a panel at a grid position (level: 0 info / 1 warning / 2 error; flags: 1 = no accent, 2 = no close button)                                 |
-| `panel_hide <id>`                                                     | Hide the panel with that ID                                                                                                                      |
-| `mousemove <x> <y>`                                                   | Move the synthetic pointer to physical pixel coordinates                                                                                         |
-| `mousedown <x> <y> [button] [clicks]`                                 | Press a mouse button (default left, 1 click). Pair with `mousemove` to drag                                                                      |
-| `mouseup <x> <y> [button] [clicks]`                                   | Release a mouse button                                                                                                                           |
-| `drop <path> [path...]`                                               | Simulate a file drop: the paths paste as shell-quoted words; double-quote paths containing spaces                                                |
-| `drop-text <text>`                                                    | Simulate a text drop: pastes like clipboard text                                                                                                 |
-| `winsize <width> <height>`                                            | Set the window pixel size (goes through the compositor resize path)                                                                              |
-| `display-scale <scale>`                                               | Simulate a display migration: fonts are re-rasterized for the new DPI and the grid is re-derived from the new cell size                          |
-| `assert-hover`                                                        | Fail unless an OSC-8 hyperlink is hovered                                                                                                        |
-| `assert-no-hover`                                                     | Fail if an OSC-8 hyperlink is hovered                                                                                                            |
+| Command                                                               | Description                                                                                                                                                                                     |
+| --------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `screendump <path>`                                                   | Save the presented framebuffer as PNG (reads the backbuffer after the frame is presented)                                                                                                       |
+| `renderdump <path>`                                                   | Render the terminal scene offscreen to PNG: fresh render pass, trimmed to content bounds, no panels/cursor; while the pager is open, its content                                                |
+| `dumpstate [path]`                                                    | Write the full terminal state as JSON (default location, or `path`; `-` = stdout)                                                                                                               |
+| `present-held`                                                        | Re-present the cached scene with one blit; fails when no scene is cached                                                                                                                        |
+| `diag`                                                                | Open the diagnostics report in the internal pager                                                                                                                                               |
+| `record-start <dir> [fps]`                                            | Start frame recording to directory at the target FPS (default 30), QOI format                                                                                                                   |
+| `record-stop`                                                         | Stop frame recording and close the manifest                                                                                                                                                     |
+| `panel <id> <col> <row> <cols> <rows> "title" "body" [level] [flags]` | Show a panel at a grid position (level: 0 info / 1 warning / 2 error; flags: 1 = no accent, 2 = no close button)                                                                                |
+| `panel_hide <id>`                                                     | Hide the panel with that ID                                                                                                                                                                     |
+| `mousemove <x> <y>`                                                   | Move the synthetic pointer to physical pixel coordinates                                                                                                                                        |
+| `mousedown <x> <y> [button] [clicks]`                                 | Press a mouse button (default left, 1 click). Pair with `mousemove` to drag                                                                                                                     |
+| `mouseup <x> <y> [button] [clicks]`                                   | Release a mouse button                                                                                                                                                                          |
+| `sdl-key <down\|up> <key>`                                            | Post a real SDL key event, so the backend's own key path runs: `left`/`right`/`up`/`down`, `home`/`end`, `insert`/`delete`, `pageup`/`pagedown`, `f1`–`f12`, `enter`/`tab`/`escape`/`backspace` |
+| `drop <path> [path...]`                                               | Simulate a file drop: the paths paste as shell-quoted words; double-quote paths containing spaces                                                                                               |
+| `drop-text <text>`                                                    | Simulate a text drop: pastes like clipboard text                                                                                                                                                |
+| `winsize <width> <height>`                                            | Set the window pixel size (goes through the compositor resize path)                                                                                                                             |
+| `display-scale <scale>`                                               | Simulate a display migration: fonts are re-rasterized for the new DPI and the grid is re-derived from the new cell size                                                                         |
+| `assert-hover`                                                        | Fail unless an OSC-8 hyperlink is hovered                                                                                                                                                       |
+| `assert-no-hover`                                                     | Fail if an OSC-8 hyperlink is hovered                                                                                                                                                           |
 
 Dumps (`render`, `cursor`, `dump-sixel`, `dump-kbd`) go to stdout; the command log — including `FAIL` and `TIMEOUT` lines — goes to stderr, so `portty -S s.txt > out.txt` captures the dumps alone.
 
@@ -629,11 +630,13 @@ For example, `Ctrl+Shift+Alt+%` is emitted as `ESC[37;8u` (37 = codepoint for `%
 
 When an application explicitly enables the kitty keyboard protocol (Disambiguate or Report-all flags), portty routes all Ctrl and Alt + key combinations through CSI-u, including those with traditional control codes. This is the unambiguous path — `Ctrl+A` becomes `ESC[97;5u` instead of `0x01`, so the application can recover the Shift modifier and distinguish `Ctrl+A` from a literal `0x01` byte.
 
+The **Report event types** flag (`ESC[>2u`) adds the other two events. A key that is already sent as an escape code then carries the type as a sub-field of its modifiers parameter: a held left arrow repeats as `ESC[1;1:2D` and is released as `ESC[1;1:3D`, and the press stays the legacy `ESC[D` it always was. That is what lets a game steer on "the key is down" instead of on the keyboard's autorepeat rate. Two limits come from the specification: keys that produce text are reported as text, and `Enter`, `Tab` and `Backspace` keep their legacy bytes, so none of them have a release under this flag alone — the shell stays typable if a program dies without popping it.
+
 ## Dependencies
 
 All platforms:
 
-- coffer (VT engine, consumed via `pkg-config coffer >= 0.21.0`; source at https://github.com/chestso/coffer)
+- coffer (VT engine, consumed via `pkg-config coffer >= 0.22.0`; source at https://github.com/chestso/coffer)
 - SDL3 (>= 3.4.0)
 - freetype2 (>= 2.13 for COLR v1 APIs)
 - harfbuzz (>= 2.0)

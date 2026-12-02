@@ -689,10 +689,39 @@ void portty_app_check_kb_protocol_owner(PorttyApp *app)
 KeyboardResult portty_app_handle_key(PorttyApp *app, int term_key,
                                      int mod, uint32_t codepoint)
 {
+    return portty_app_handle_key_event(app, term_key, mod, codepoint,
+                                       CFR_KEY_PRESS);
+}
+
+KeyboardResult portty_app_handle_key_event(PorttyApp *app, int term_key,
+                                           int mod, uint32_t codepoint,
+                                           CfrKeyEvent event)
+{
     KeyboardResult result = { 0 };
 
     if (pager_active(app->pager)) {
-        result.handled = pager_key(app->pager, term_key, mod, codepoint);
+        if (event == CFR_KEY_PRESS) {
+            result.handled = pager_key(app->pager, term_key, mod, codepoint);
+        } else {
+            /* A held key keeps scrolling the pager; a release is not its
+             * business, and neither may fall through to the shortcuts. */
+            if (event == CFR_KEY_REPEAT)
+                pager_key(app->pager, term_key, mod, codepoint);
+            result.handled = true;
+        }
+        return result;
+    }
+
+    if (event != CFR_KEY_PRESS) {
+        /* Repeats and releases belong to the child and never fire a host
+         * action: releasing Ctrl+Shift+C must not copy a second time,
+         * releasing Ctrl+Delete must not pop the keyboard stack again, and
+         * releasing Ctrl+Shift+F8 must not reset the terminal. */
+        if (term_key != TERM_KEY_NONE)
+            terminal_send_key_event(app->term, term_key, mod, event);
+        else if (codepoint)
+            terminal_send_char_event(app->term, codepoint, mod, event);
+        result.handled = true;
         return result;
     }
 
