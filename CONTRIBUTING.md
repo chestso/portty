@@ -178,6 +178,7 @@ cd build && make check
 | `test-drop.sh`            | End-to-end file/text drop: delivery, multi-file join, quoting boundary (skipped on Windows)         |
 | `test-image-downscale.sh` | Inline image minification is area-filtered, not a bare sampler tap (end-to-end, skipped on Windows) |
 | `test-lottie-render.sh`   | Lottie raster extent and color, and the display migration (end-to-end, skipped on Windows)          |
+| `test-lottie-arcade.sh`   | The Lottie arcade renders its arena and its text HUD inside portty (end-to-end, skipped on Windows) |
 | `test-pace-report.sh`     | `scripts/pace-report.sh` hold histogram on hand-built traces (skipped on Windows)                   |
 | `test-thai-clusters.sh`   | Thai cluster widths end to end, against the built binary (skipped on Windows)                       |
 

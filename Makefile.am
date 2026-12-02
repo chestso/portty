@@ -22,6 +22,7 @@ EXTRA_DIST = \
     portty-scripts \
     docs \
     contrib/plotty \
+    contrib/lottie-arcade \
     contrib/demo-lottie.json \
     third_party/qoi/qoi.h
 

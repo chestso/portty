@@ -698,6 +698,28 @@ portty -- plotty animation.json
 | `q`     | Quit                |
 | `Esc`   | Quit                |
 
+## lottie-arcade — Lottie Game
+
+[lottie-arcade](contrib/lottie-arcade) is a playable vector Breakout: the arena, ball, bricks and sparks are Lottie shapes rasterized by ThorVG, the score line below is real terminal text, and the rules run in Python. It redraws its actor document every tick through the APC protocol while the static half stays cached, which is how a Lottie animation can carry a game without an expression engine.
+
+```bash
+# From a shell inside portty
+PYTHONPATH=contrib/lottie-arcade/src python3 -m lottie_arcade
+
+# Watch it play itself
+PYTHONPATH=contrib/lottie-arcade/src python3 -m lottie_arcade --auto
+```
+
+In `--auto` the game plays itself; touching any key takes over, and `q` quits.
+
+| Key         | Action                           |
+| ----------- | -------------------------------- |
+| `←`/`→`     | Steer the paddle, held (`a`/`d`) |
+| `space`     | Launch the ball, restart         |
+| `p`         | Pause / resume                   |
+| `r`         | Restart                          |
+| `q` / `Esc` | Quit                             |
+
 ## Author
 
 Thomas Christensen
