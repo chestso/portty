@@ -119,12 +119,18 @@ relative to the GPU's linear sampling). The residual the sampler sees is
 inside [0.8, 1.25], where its 2x2 tap is an adequate filter. Shrinks below
 2x and all magnifications stay with the sampler.
 
-The reduced pixels are uploaded directly: on the linear-light path image and
-Lottie textures hold `RGBA64` with 16-bit linear channels and are tagged
+The reduced pixels are uploaded directly: on the linear-light path image
+textures hold `RGBA64` with 16-bit linear channels and are tagged
 `SRGB_LINEAR`, so SDL passes them to the `RGBA64_FLOAT` target unchanged.
 Eight-bit linear storage would preserve only a fraction of the source's dark
 levels (sRGB 13..17 collapse into one), which shows up as banding in exactly
 the smooth shadows a photograph has.
+
+Lottie frames hold `RGBA16F` instead. They are re-uploaded on every animation
+tick, and integer `RGBA64` is not a texture format the GPU renderer accepts, so
+SDL would convert each upload through its software float blitter. Half float
+is the GPU-native 16-bit linear format and keeps the same dark-level
+precision.
 
 On the sRGB fallback path (no linear target) the textures stay `RGBA32` with
 the source's sRGB bytes and the CPU reduction averages sRGB

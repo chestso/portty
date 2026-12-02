@@ -83,20 +83,60 @@ uint8_t rend_linear_to_srgb(float lin)
 // sRGB -> linear decode tables, shared by the glyph atlas (colour glyph
 // upload) and the image paths. They average/decode in linear light and need
 // the decode to be cheap: a per-pixel pow() would dominate. The 8-bit table
-// feeds the glyph atlas; the 16-bit one carries image and Lottie pixels,
-// where 8-bit linear would band the darks.
+// feeds the glyph atlas; the 16-bit tables carry image and Lottie pixels,
+// where 8-bit linear would band the darks. The half-float table matches the
+// GPU renderer's native RGBA16F upload format.
 static uint8_t s_atlas_srgb_to_linear_u8[256];
 static uint16_t s_atlas_srgb_to_linear_u16[256];
+static uint16_t s_atlas_srgb_to_linear_f16[256];
+static uint16_t s_atlas_alpha_to_f16[256];
 static bool s_atlas_srgb_lut_ready = false;
+
+// IEEE-754 binary32 -> binary16, round to nearest even. The LUT inputs are in
+// [0, 1], so overflow to infinity cannot occur; gradual underflow still can.
+static uint16_t float_to_half(float f)
+{
+    union
+    {
+        float f;
+        uint32_t u;
+    } v = { f };
+    uint32_t sign = (v.u >> 16) & 0x8000u;
+    int exp = (int)((v.u >> 23) & 0xffu) - (127 - 15);
+    uint32_t mant = v.u & 0x007fffffu;
+
+    if (exp >= 0x1f)
+        return (uint16_t)(sign | 0x7c00u);
+    if (exp <= 0) {
+        if (exp < -10)
+            return (uint16_t)sign;
+        mant |= 0x00800000u;
+        uint32_t shift = (uint32_t)(14 - exp);
+        uint32_t half = mant >> shift;
+        uint32_t rem = mant & ((1u << shift) - 1u);
+        uint32_t halfway = 1u << (shift - 1);
+        if (rem > halfway || (rem == halfway && (half & 1u)))
+            half++;
+        return (uint16_t)(sign | half);
+    }
+    uint32_t half = ((uint32_t)exp << 10) | (mant >> 13);
+    uint32_t rem = mant & 0x1fffu;
+    if (rem > 0x1000u || (rem == 0x1000u && (half & 1u)))
+        half++;
+    return (uint16_t)(sign | half);
+}
 
 static void build_srgb_lut(void)
 {
     for (int i = 0; i < 256; i++) {
-        int v = (int)(rend_srgb_to_linear((uint8_t)i) * 255.0f + 0.5f);
+        float lin = rend_srgb_to_linear((uint8_t)i);
+        int v = (int)(lin * 255.0f + 0.5f);
         s_atlas_srgb_to_linear_u8[i] = (uint8_t)(v < 0 ? 0 : (v > 255 ? 255 : v));
-        int w = (int)(rend_srgb_to_linear((uint8_t)i) * 65535.0f + 0.5f);
+        int w = (int)(lin * 65535.0f + 0.5f);
         s_atlas_srgb_to_linear_u16[i] =
             (uint16_t)(w < 0 ? 0 : (w > 65535 ? 65535 : w));
+        s_atlas_srgb_to_linear_f16[i] = float_to_half(lin);
+        s_atlas_alpha_to_f16[i] = float_to_half((float)i / 255.0f);
     }
     s_atlas_srgb_lut_ready = true;
 }
@@ -223,6 +263,24 @@ void rend_linearize_rgba64(const uint8_t *src, uint8_t *dst, int w, int h)
         q[1] = s_atlas_srgb_to_linear_u16[p[1]];
         q[2] = s_atlas_srgb_to_linear_u16[p[2]];
         q[3] = (uint16_t)((unsigned)p[3] * 257u);
+    }
+}
+
+void rend_linearize_rgba16f(const uint8_t *src, uint8_t *dst, int w, int h)
+{
+    if (!src || !dst || w <= 0 || h <= 0)
+        return;
+    if (!s_atlas_srgb_lut_ready)
+        build_srgb_lut();
+
+    size_t n = (size_t)w * h;
+    for (size_t i = 0; i < n; i++) {
+        const uint8_t *p = src + i * 4;
+        uint16_t *q = (uint16_t *)dst + i * 4;
+        q[0] = s_atlas_srgb_to_linear_f16[p[0]];
+        q[1] = s_atlas_srgb_to_linear_f16[p[1]];
+        q[2] = s_atlas_srgb_to_linear_f16[p[2]];
+        q[3] = s_atlas_alpha_to_f16[p[3]];
     }
 }
 

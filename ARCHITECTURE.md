@@ -101,9 +101,13 @@ decoded as they enter the atlas, because SDL linearises draw and vertex colours
 on this path but not sampled texels — without the decode, the present-time
 encode washes colour emoji out. White text-coverage texels are gamma-invariant,
 so text is unaffected. Image and Lottie texels are pre-linearised the same way
-and uploaded as `RGBA64` tagged `SRGB_LINEAR`: a linear value held in 8 bits
-collapses the darks (sRGB 13..17 share one level), so the 16-bit channels keep a
-dark gradient intact through the composite and the present-time encode.
+and tagged `SRGB_LINEAR`: a linear value held in 8 bits collapses the darks
+(sRGB 13..17 share one level), so the 16-bit channels keep a dark gradient
+intact through the composite and the present-time encode. Images upload
+`RGBA64` once per image; Lottie frames, re-uploaded every animation tick, use
+`RGBA64_FLOAT` (RGBA16F), the only 16-bit linear format the GPU renderer
+accepts as a texture. Integer `RGBA64` is not supported there, so SDL would
+convert every Lottie upload in software.
 
 **`TerminalBackend`** is the coffer binding (`term_cfr.c`): a DEC ANSI parser
 (Williams state machine), a page-based grid, a scrollback page ring, reflow and

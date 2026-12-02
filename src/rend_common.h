@@ -59,7 +59,7 @@ float rend_srgb_to_linear(uint8_t v);
 uint8_t rend_linear_to_srgb(float lin);
 
 // Decode RGBA8 sRGB pixels to RGBA64 linear (`dst` is w*h*8 bytes, 16-bit
-// channels). Used for sixel/lottie textures on the linear-light path so they
+// channels). Used for sixel/image textures on the linear-light path so they
 // round-trip correctly through the SRGB_LINEAR render target. Alpha is
 // preserved unchanged.
 //
@@ -68,6 +68,13 @@ uint8_t rend_linear_to_srgb(float lin);
 // 13..17 into a single level and turns a dark gradient into bands. Sixteen
 // bits resolve every 8-bit sRGB level exactly.
 void rend_linearize_rgba64(const uint8_t *src, uint8_t *dst, int w, int h);
+
+// Decode RGBA8 sRGB pixels to RGBA16F linear (`dst` is w*h*8 bytes). This is
+// the GPU renderer's native upload format: a texture re-uploaded every frame
+// (a playing Lottie) skips SDL's software RGBA64-to-float conversion. The
+// half-float mantissa still resolves the dark levels that 8-bit linear would
+// band.
+void rend_linearize_rgba16f(const uint8_t *src, uint8_t *dst, int w, int h);
 
 // Nerd Fonts v2 -> v3 codepoint translation. Returns the v3 equivalent if
 // `cp` is in the legacy U+F900-U+FAFF range, otherwise returns `cp` unchanged.

@@ -271,9 +271,13 @@ static uint8_t *linearize_for_upload(RendererSdl3Data *data, const uint8_t *src,
 }
 
 // Create an upload texture for the active compositing space. On the
-// linear-light path the pixels carry 16-bit linear channels and the texture
-// is tagged SRGB_LINEAR so SDL hands them to the linear target unchanged.
-static SDL_Texture *upload_texture_create(RendererSdl3Data *data, int w, int h)
+// linear-light path `half_float` selects RGBA16F (Lottie frames, re-uploaded
+// every tick) or RGBA64 (images, uploaded once); both carry linear channels
+// and are tagged SRGB_LINEAR so SDL hands them to the linear target unchanged.
+// Only RGBA16F is a texture format the GPU renderer accepts directly; integer
+// RGBA64 makes SDL convert every upload in software.
+static SDL_Texture *upload_texture_create(RendererSdl3Data *data, int w, int h,
+                                          bool half_float)
 {
     if (!data->linear_ok)
         return SDL_CreateTexture(data->renderer, SDL_PIXELFORMAT_RGBA32,
@@ -282,7 +286,8 @@ static SDL_Texture *upload_texture_create(RendererSdl3Data *data, int w, int h)
     if (!props)
         return NULL;
     SDL_SetNumberProperty(props, SDL_PROP_TEXTURE_CREATE_FORMAT_NUMBER,
-                          SDL_PIXELFORMAT_RGBA64);
+                          half_float ? SDL_PIXELFORMAT_RGBA64_FLOAT
+                                     : SDL_PIXELFORMAT_RGBA64);
     SDL_SetNumberProperty(props, SDL_PROP_TEXTURE_CREATE_COLORSPACE_NUMBER,
                           SDL_COLORSPACE_SRGB_LINEAR);
     SDL_SetNumberProperty(props, SDL_PROP_TEXTURE_CREATE_ACCESS_NUMBER,
@@ -1475,7 +1480,7 @@ static SDL_Texture *image_cache_store(RendererSdl3Data *data, const CfrImage *im
         e->texture = NULL;
     }
     if (!e->texture) {
-        e->texture = upload_texture_create(data, tw, th);
+        e->texture = upload_texture_create(data, tw, th, false);
         if (!e->texture)
             return NULL;
         SDL_SetTextureBlendMode(e->texture, SDL_BLENDMODE_BLEND);
@@ -1748,6 +1753,8 @@ static void lottie_cache_reconcile(RendererSdl3Data *data,
 
 // Convert the raster's straight-alpha sRGB pixels to the active compositing
 // space. The staging allocation is reused; unchanged frames never reach here.
+// On the linear path the staging buffer holds RGBA16F so the upload matches
+// the texture's native format and SDL does not convert it pixel by pixel.
 static const uint8_t *lottie_upload_pixels(RendererSdl3Data *data,
                                            const LottieFrame *frame)
 {
@@ -1761,7 +1768,8 @@ static const uint8_t *lottie_upload_pixels(RendererSdl3Data *data,
         data->lottie_staging = staging;
         data->lottie_staging_cap = need;
     }
-    rend_linearize_rgba64(frame->rgba, data->lottie_staging, frame->w, frame->h);
+    rend_linearize_rgba16f(frame->rgba, data->lottie_staging, frame->w,
+                           frame->h);
     return data->lottie_staging;
 }
 
@@ -1800,7 +1808,7 @@ static SDL_Texture *lottie_get_texture(RendererSdl3Data *data,
         entry->texture = NULL;
     }
     if (!entry->texture) {
-        entry->texture = upload_texture_create(data, frame->w, frame->h);
+        entry->texture = upload_texture_create(data, frame->w, frame->h, true);
         if (!entry->texture)
             return NULL;
         SDL_SetTextureBlendMode(entry->texture, SDL_BLENDMODE_BLEND);
