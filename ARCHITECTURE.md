@@ -100,7 +100,10 @@ present. Wayland decorations come from libdecor. There is no renderer vtable:
 decoded as they enter the atlas, because SDL linearises draw and vertex colours
 on this path but not sampled texels — without the decode, the present-time
 encode washes colour emoji out. White text-coverage texels are gamma-invariant,
-so text is unaffected.
+so text is unaffected. Image and Lottie texels are pre-linearised the same way
+and uploaded as `RGBA64` tagged `SRGB_LINEAR`: a linear value held in 8 bits
+collapses the darks (sRGB 13..17 share one level), so the 16-bit channels keep a
+dark gradient intact through the composite and the present-time encode.
 
 **`TerminalBackend`** is the coffer binding (`term_cfr.c`): a DEC ANSI parser
 (Williams state machine), a page-based grid, a scrollback page ring, reflow and
@@ -411,7 +414,7 @@ their raster to the cell grid, which is the path every protocol supports.
 **Minification is the renderer's job, not the sampler's.** SDL's 2D renderer
 samples with one fixed 2×2 tap and has no mip levels, so `image_get_texture`
 box-reduces a crop by rounded integer factors (`rend_pick_shrink_factors` +
-`rend_downscale_rgba`, in premultiplied linear light) whenever the destination
+`rend_downscale_rgba64`, in premultiplied linear light) whenever the destination
 box is at most half the crop, and caches the variant per (image, crop, factors).
 A reduced texture holds only its crop and is drawn whole; a native texture keeps
 the requested source rect. Details:

@@ -48,6 +48,7 @@ static void test_rgba_downscale_stride_region(void);
 static void test_rgba_downscale_drops_partial_block(void);
 static void test_rgba_downscale_premultiplied_alpha(void);
 static void test_rgba_downscale_linear_light(void);
+static void test_linearize_rgba64_roundtrip(void);
 
 /* Cursor shape geometry inside the cursor's cell box. */
 static void test_cursor_shape_rect(void);
@@ -1330,6 +1331,7 @@ int main(int argc, char *argv[])
     RUN_TEST(test_rgba_downscale_drops_partial_block);
     RUN_TEST(test_rgba_downscale_premultiplied_alpha);
     RUN_TEST(test_rgba_downscale_linear_light);
+    RUN_TEST(test_linearize_rgba64_roundtrip);
     RUN_TEST(test_apply_glyph_layout_passthrough);
     RUN_TEST(test_apply_glyph_layout_center_only);
     RUN_TEST(test_apply_glyph_layout_downscale_centered);
@@ -1481,7 +1483,7 @@ static void test_rgba_downscale_box_average(void)
     }
 
     int w = 0, h = 0;
-    uint8_t *out = rend_downscale_rgba(src, 4, 4, 2, 2, 1, false, &w, &h);
+    uint8_t *out = rend_downscale_rgba(src, 4, 4, 2, 2, 1, &w, &h);
     ASSERT_NOT_NULL(out);
     ASSERT_EQ(w, 2);
     ASSERT_EQ(h, 2);
@@ -1505,7 +1507,7 @@ static void test_rgba_downscale_identity(void)
     uint8_t src[2 * 2 * 4] = { 0 };
     int w = 123, h = 456;
 
-    ASSERT_NULL(rend_downscale_rgba(src, 2, 2, 2, 1, 1, false, &w, &h));
+    ASSERT_NULL(rend_downscale_rgba(src, 2, 2, 2, 1, 1, &w, &h));
     ASSERT_EQ(w, 0); // nothing produced
     ASSERT_EQ(h, 0);
 }
@@ -1527,7 +1529,7 @@ static void test_rgba_downscale_stride_region(void)
     }
 
     int w = 0, h = 0;
-    uint8_t *out = rend_downscale_rgba(src + 2 * 4, 4, 2, 2, 2, 1, false, &w, &h);
+    uint8_t *out = rend_downscale_rgba(src + 2 * 4, 4, 2, 2, 2, 1, &w, &h);
     ASSERT_NOT_NULL(out);
     ASSERT_EQ(w, 1);
     ASSERT_EQ(h, 2);
@@ -1549,7 +1551,7 @@ static void test_rgba_downscale_drops_partial_block(void)
     }
 
     int w = 0, h = 0;
-    uint8_t *out = rend_downscale_rgba(src, 5, 5, 1, 2, 1, false, &w, &h);
+    uint8_t *out = rend_downscale_rgba(src, 5, 5, 1, 2, 1, &w, &h);
     ASSERT_NOT_NULL(out);
     ASSERT_EQ(w, 2);
     ASSERT_EQ(h, 1);
@@ -1558,7 +1560,7 @@ static void test_rgba_downscale_drops_partial_block(void)
     free(out);
 
     // A factor wider than the image still yields one pixel.
-    out = rend_downscale_rgba(src, 5, 2, 1, 10, 1, false, &w, &h);
+    out = rend_downscale_rgba(src, 5, 2, 1, 10, 1, &w, &h);
     ASSERT_NOT_NULL(out);
     ASSERT_EQ(w, 1);
     ASSERT_EQ(out[0], 15);
@@ -1589,7 +1591,7 @@ static void test_rgba_downscale_premultiplied_alpha(void)
     };
 
     int w = 0, h = 0;
-    uint8_t *out = rend_downscale_rgba(src, 2, 2, 2, 2, 2, false, &w, &h);
+    uint8_t *out = rend_downscale_rgba(src, 2, 2, 2, 2, 2, &w, &h);
     ASSERT_NOT_NULL(out);
     ASSERT_EQ(w, 1);
     ASSERT_EQ(h, 1);
@@ -1601,7 +1603,7 @@ static void test_rgba_downscale_premultiplied_alpha(void)
 
     // Fully transparent block: no colour can be recovered.
     uint8_t two[2 * 4] = { 90, 80, 70, 0, 90, 80, 70, 0 };
-    out = rend_downscale_rgba(two, 2, 2, 1, 2, 1, false, &w, &h);
+    out = rend_downscale_rgba(two, 2, 2, 1, 2, 1, &w, &h);
     ASSERT_NOT_NULL(out);
     ASSERT_EQ(out[0], 0);
     ASSERT_EQ(out[1], 0);
@@ -1610,8 +1612,8 @@ static void test_rgba_downscale_premultiplied_alpha(void)
     free(out);
 }
 
-// On the linear-light path the average is taken after the sRGB decode, then
-// uploaded as linear values (the scene blit re-encodes). Averaging the sRGB
+// The linear-light reduction averages after the sRGB decode and writes
+// 16-bit linear channels, then the scene blit re-encodes. Averaging the sRGB
 // bytes instead would darken a downscaled image relative to the GPU path.
 static void test_rgba_downscale_linear_light(void)
 {
@@ -1624,16 +1626,44 @@ static void test_rgba_downscale_linear_light(void)
     }
 
     int w = 0, h = 0;
-    uint8_t *lin = rend_downscale_rgba(src, 2, 2, 2, 2, 2, true, &w, &h);
+    uint8_t *lin = rend_downscale_rgba64(src, 2, 2, 2, 2, 2, &w, &h);
     ASSERT_NOT_NULL(lin);
-    ASSERT_EQ(lin[0], (uint8_t)(rend_srgb_to_linear(128) * 255.0f + 0.5f));
+    uint16_t *px = (uint16_t *)lin;
+    ASSERT_EQ(px[0], (uint16_t)(rend_srgb_to_linear(128) * 65535.0f + 0.5f));
+    ASSERT_EQ(px[3], 65535);
 
-    uint8_t *srgb = rend_downscale_rgba(src, 2, 2, 2, 2, 2, false, &w, &h);
+    uint8_t *srgb = rend_downscale_rgba(src, 2, 2, 2, 2, 2, &w, &h);
     ASSERT_NOT_NULL(srgb);
     ASSERT_EQ(srgb[0], 128);
 
     free(lin);
     free(srgb);
+}
+
+// Every 8-bit sRGB level must survive the decode into the linear upload
+// texture and the scene's re-encode. The linear encoding compresses the
+// darks, so a linear value held in 8 bits collapses sRGB 13..17 into one
+// level and bands a dark gradient; 16 bits per channel keep them distinct.
+static void test_linearize_rgba64_roundtrip(void)
+{
+    uint8_t src[256 * 4];
+    uint8_t dst[256 * 8];
+    for (int i = 0; i < 256; i++) {
+        src[i * 4 + 0] = (uint8_t)i;
+        src[i * 4 + 1] = (uint8_t)i;
+        src[i * 4 + 2] = (uint8_t)i;
+        src[i * 4 + 3] = (uint8_t)i;
+    }
+
+    rend_linearize_rgba64(src, dst, 256, 1);
+    uint16_t *px = (uint16_t *)dst;
+    for (int i = 0; i < 256; i++) {
+        ASSERT_EQ(px[i * 4 + 0], (uint16_t)(rend_srgb_to_linear((uint8_t)i) * 65535.0f + 0.5f));
+        ASSERT_EQ(px[i * 4 + 1], px[i * 4 + 0]);
+        ASSERT_EQ(px[i * 4 + 2], px[i * 4 + 0]);
+        ASSERT_EQ(px[i * 4 + 3], (uint16_t)(i * 257));
+        ASSERT_EQ(rend_linear_to_srgb(px[i * 4 + 0] / 65535.0f), (uint8_t)i);
+    }
 }
 
 static void test_downscale_output_fits_cell_box(void)

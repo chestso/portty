@@ -255,20 +255,43 @@ static void lottie_cache_clear(RendererSdl3Data *data);
 // Linearize RGBA data for upload to the linear render target.
 // On the linear-light path (linear_ok), SDL samples textures as-is without
 // sRGB decode, so we must pre-linearize sixel/lottie RGBA to match how
-// color glyphs are linearized in the atlas. Returns a heap-allocated copy
-// that the caller must free, or NULL if linearization isn't needed.
+// color glyphs are linearized in the atlas. Returns a heap-allocated RGBA64
+// buffer with 16-bit linear channels that the caller must free, or NULL if
+// linearization isn't needed.
 static uint8_t *linearize_for_upload(RendererSdl3Data *data, const uint8_t *src,
                                      int w, int h)
 {
     if (!data->linear_ok)
         return NULL;
-    size_t n = (size_t)w * h * 4;
-    uint8_t *copy = malloc(n);
+    uint8_t *copy = malloc((size_t)w * h * 8u);
     if (!copy)
         return NULL;
-    memcpy(copy, src, n);
-    rend_linearize_rgba_in_place(copy, w, h);
+    rend_linearize_rgba64(src, copy, w, h);
     return copy;
+}
+
+// Create an upload texture for the active compositing space. On the
+// linear-light path the pixels carry 16-bit linear channels and the texture
+// is tagged SRGB_LINEAR so SDL hands them to the linear target unchanged.
+static SDL_Texture *upload_texture_create(RendererSdl3Data *data, int w, int h)
+{
+    if (!data->linear_ok)
+        return SDL_CreateTexture(data->renderer, SDL_PIXELFORMAT_RGBA32,
+                                 SDL_TEXTUREACCESS_STATIC, w, h);
+    SDL_PropertiesID props = SDL_CreateProperties();
+    if (!props)
+        return NULL;
+    SDL_SetNumberProperty(props, SDL_PROP_TEXTURE_CREATE_FORMAT_NUMBER,
+                          SDL_PIXELFORMAT_RGBA64);
+    SDL_SetNumberProperty(props, SDL_PROP_TEXTURE_CREATE_COLORSPACE_NUMBER,
+                          SDL_COLORSPACE_SRGB_LINEAR);
+    SDL_SetNumberProperty(props, SDL_PROP_TEXTURE_CREATE_ACCESS_NUMBER,
+                          SDL_TEXTUREACCESS_STATIC);
+    SDL_SetNumberProperty(props, SDL_PROP_TEXTURE_CREATE_WIDTH_NUMBER, w);
+    SDL_SetNumberProperty(props, SDL_PROP_TEXTURE_CREATE_HEIGHT_NUMBER, h);
+    SDL_Texture *tex = SDL_CreateTextureWithProperties(data->renderer, props);
+    SDL_DestroyProperties(props);
+    return tex;
 }
 
 // Forward declaration for panel terminal building
@@ -1384,8 +1407,8 @@ static SDL_Texture *image_cache_lookup(RendererSdl3Data *data, const CfrImage *i
         ImageCacheEntry *e = &data->image_cache[i];
         if (!image_entry_matches(e, handle, kx, ky, sx, sy, sw, sh))
             continue;
-        if (!e->texture || e->w != tw || e->h != th ||
-            e->version != img->version)
+        if (!e->texture || e->linear16 != data->linear_ok ||
+            e->w != tw || e->h != th || e->version != img->version)
             return NULL;
         return e->texture;
     }
@@ -1444,13 +1467,15 @@ static SDL_Texture *image_cache_store(RendererSdl3Data *data, const CfrImage *im
     }
 
     ImageCacheEntry *e = &data->image_cache[slot];
-    if (e->texture && (e->w != tw || e->h != th)) {
+    // A fallback from the linear path changes the upload format, so a
+    // texture created before it cannot be updated in place.
+    if (e->texture && (e->w != tw || e->h != th ||
+                       e->linear16 != data->linear_ok)) {
         SDL_DestroyTexture(e->texture);
         e->texture = NULL;
     }
     if (!e->texture) {
-        e->texture = SDL_CreateTexture(data->renderer, SDL_PIXELFORMAT_RGBA32,
-                                       SDL_TEXTUREACCESS_STATIC, tw, th);
+        e->texture = upload_texture_create(data, tw, th);
         if (!e->texture)
             return NULL;
         SDL_SetTextureBlendMode(e->texture, SDL_BLENDMODE_BLEND);
@@ -1466,6 +1491,7 @@ static SDL_Texture *image_cache_store(RendererSdl3Data *data, const CfrImage *im
     e->version = img->version;
     e->w = tw;
     e->h = th;
+    e->linear16 = data->linear_ok;
     e->kx = kx;
     e->ky = ky;
     e->src_x = sx;
@@ -1538,15 +1564,19 @@ static SDL_Texture *image_get_texture(RendererSdl3Data *data, const CfrImage *im
 
     if (kx > 1 || ky > 1) {
         // Take the bulk of the shrink on the CPU: an exact box average in
-        // premultiplied, linear-light space (the upload path's texture is
-        // linearized, so the average must be too).
+        // premultiplied space, decoded to linear light on the linear path so
+        // the reduced pixels already match the upload texture's space.
         int rw = 0, rh = 0;
-        uint8_t *reduced = rend_downscale_rgba(
-            img->rgba + ((size_t)sy * (size_t)bw + (size_t)sx) * 4, bw,
-            sw, sh, kx, ky, data->linear_ok, &rw, &rh);
+        const uint8_t *crop =
+            img->rgba + ((size_t)sy * (size_t)bw + (size_t)sx) * 4;
+        uint8_t *reduced = data->linear_ok
+                               ? rend_downscale_rgba64(crop, bw, sw, sh, kx, ky,
+                                                       &rw, &rh)
+                               : rend_downscale_rgba(crop, bw, sw, sh, kx, ky,
+                                                     &rw, &rh);
         if (reduced) {
             tex = image_cache_store(data, img, kx, ky, sx, sy, sw, sh,
-                                    rw, rh, reduced, rw * 4);
+                                    rw, rh, reduced, rw * (data->linear_ok ? 8 : 4));
             free(reduced);
             if (tex) {
                 if (out_src)
@@ -1564,7 +1594,7 @@ static SDL_Texture *image_get_texture(RendererSdl3Data *data, const CfrImage *im
         uint8_t *linear = linearize_for_upload(data, img->rgba, bw, bh);
         const uint8_t *pixels = linear ? linear : img->rgba;
         tex = image_cache_store(data, img, kx, ky, sx, sy, sw, sh, tw, th,
-                                pixels, bw * 4);
+                                pixels, bw * (linear ? 8 : 4));
         free(linear);
         if (!tex)
             return NULL;
@@ -1723,7 +1753,7 @@ static const uint8_t *lottie_upload_pixels(RendererSdl3Data *data,
 {
     if (!data->linear_ok)
         return frame->rgba;
-    size_t need = (size_t)frame->w * (size_t)frame->h * 4u;
+    size_t need = (size_t)frame->w * (size_t)frame->h * 8u;
     if (data->lottie_staging_cap < need) {
         uint8_t *staging = realloc(data->lottie_staging, need);
         if (!staging)
@@ -1731,8 +1761,7 @@ static const uint8_t *lottie_upload_pixels(RendererSdl3Data *data,
         data->lottie_staging = staging;
         data->lottie_staging_cap = need;
     }
-    memcpy(data->lottie_staging, frame->rgba, need);
-    rend_linearize_rgba_in_place(data->lottie_staging, frame->w, frame->h);
+    rend_linearize_rgba64(frame->rgba, data->lottie_staging, frame->w, frame->h);
     return data->lottie_staging;
 }
 
@@ -1756,6 +1785,7 @@ static SDL_Texture *lottie_get_texture(RendererSdl3Data *data,
 
     LottieCacheEntry *entry = &data->lottie_cache[slot];
     if (entry->texture &&
+        entry->linear16 == data->linear_ok &&
         entry->raster_rev == frame->raster_rev &&
         entry->w == frame->w && entry->h == frame->h)
         return entry->texture;
@@ -1764,19 +1794,19 @@ static SDL_Texture *lottie_get_texture(RendererSdl3Data *data,
     if (!pixels)
         return NULL;
 
-    if (entry->texture && (entry->w != frame->w || entry->h != frame->h)) {
+    if (entry->texture && (entry->w != frame->w || entry->h != frame->h ||
+                           entry->linear16 != data->linear_ok)) {
         SDL_DestroyTexture(entry->texture);
         entry->texture = NULL;
     }
     if (!entry->texture) {
-        entry->texture = SDL_CreateTexture(
-            data->renderer, SDL_PIXELFORMAT_RGBA32,
-            SDL_TEXTUREACCESS_STATIC, frame->w, frame->h);
+        entry->texture = upload_texture_create(data, frame->w, frame->h);
         if (!entry->texture)
             return NULL;
         SDL_SetTextureBlendMode(entry->texture, SDL_BLENDMODE_BLEND);
     }
-    if (!SDL_UpdateTexture(entry->texture, NULL, pixels, frame->w * 4)) {
+    if (!SDL_UpdateTexture(entry->texture, NULL, pixels,
+                           frame->w * (data->linear_ok ? 8 : 4))) {
         SDL_DestroyTexture(entry->texture);
         entry->texture = NULL;
         return NULL;
@@ -1784,6 +1814,7 @@ static SDL_Texture *lottie_get_texture(RendererSdl3Data *data,
     entry->raster_rev = frame->raster_rev;
     entry->w = frame->w;
     entry->h = frame->h;
+    entry->linear16 = data->linear_ok;
     return entry->texture;
 }
 

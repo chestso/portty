@@ -43,7 +43,8 @@ typedef struct ImageCacheEntry
                       * image_identity) — the id alone is not unique
                       * across the protocols */
     uint32_t version;
-    int w, h; /* texture size in pixels */
+    int w, h;      /* texture size in pixels */
+    bool linear16; /* texture carries 16-bit linear channels (RGBA64) */
     int kx, ky;
     int src_x, src_y, src_w, src_h;
 } ImageCacheEntry;
@@ -64,6 +65,7 @@ typedef struct LottieCacheEntry
     uint64_t handle;
     uint32_t raster_rev;
     int w, h;
+    bool linear16; /* texture carries 16-bit linear channels (RGBA64) */
 } LottieCacheEntry;
 
 typedef struct RendererSdl3Data

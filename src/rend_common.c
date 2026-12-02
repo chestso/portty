@@ -80,10 +80,13 @@ uint8_t rend_linear_to_srgb(float lin)
     return (uint8_t)(v < 0 ? 0 : (v > 255 ? 255 : v));
 }
 
-// 8-bit sRGB -> linear decode table, shared by the glyph atlas (colour
-// glyph upload) and the image resampler. Both average in linear light and
-// need the decode to be cheap: a per-pixel pow() would dominate.
+// sRGB -> linear decode tables, shared by the glyph atlas (colour glyph
+// upload) and the image paths. They average/decode in linear light and need
+// the decode to be cheap: a per-pixel pow() would dominate. The 8-bit table
+// feeds the glyph atlas; the 16-bit one carries image and Lottie pixels,
+// where 8-bit linear would band the darks.
 static uint8_t s_atlas_srgb_to_linear_u8[256];
+static uint16_t s_atlas_srgb_to_linear_u16[256];
 static bool s_atlas_srgb_lut_ready = false;
 
 static void build_srgb_lut(void)
@@ -91,6 +94,9 @@ static void build_srgb_lut(void)
     for (int i = 0; i < 256; i++) {
         int v = (int)(rend_srgb_to_linear((uint8_t)i) * 255.0f + 0.5f);
         s_atlas_srgb_to_linear_u8[i] = (uint8_t)(v < 0 ? 0 : (v > 255 ? 255 : v));
+        int w = (int)(rend_srgb_to_linear((uint8_t)i) * 65535.0f + 0.5f);
+        s_atlas_srgb_to_linear_u16[i] =
+            (uint16_t)(w < 0 ? 0 : (w > 65535 ? 65535 : w));
     }
     s_atlas_srgb_lut_ready = true;
 }
@@ -199,16 +205,38 @@ GlyphBitmap *rend_downscale_bitmap(GlyphBitmap *src, int max_w, int max_h)
 }
 
 // =============================================================================
-// Image downscaling — GPU-agnostic
+// Image downscaling and linear upload — GPU-agnostic
 // =============================================================================
-//
+
+void rend_linearize_rgba64(const uint8_t *src, uint8_t *dst, int w, int h)
+{
+    if (!src || !dst || w <= 0 || h <= 0)
+        return;
+    if (!s_atlas_srgb_lut_ready)
+        build_srgb_lut();
+
+    size_t n = (size_t)w * h;
+    for (size_t i = 0; i < n; i++) {
+        const uint8_t *p = src + i * 4;
+        uint16_t *q = (uint16_t *)dst + i * 4;
+        q[0] = s_atlas_srgb_to_linear_u16[p[0]];
+        q[1] = s_atlas_srgb_to_linear_u16[p[1]];
+        q[2] = s_atlas_srgb_to_linear_u16[p[2]];
+        q[3] = (uint16_t)((unsigned)p[3] * 257u);
+    }
+}
+
 // Exact box (area) average for integer shrink factors, in premultiplied
 // alpha. The GPU's sampler minifies with a 2x2 tap whatever the ratio, so
 // the renderers use this to take the bulk of a large shrink on the CPU and
 // leave the sampler a residual below 2x. See the header for the contract.
-uint8_t *rend_downscale_rgba(const uint8_t *src, int stride_px,
-                             int sw, int sh, int kx, int ky, bool linear,
-                             int *out_w, int *out_h)
+// `linear` selects the output space: false averages the sRGB bytes into
+// RGBA8; true decodes through the 16-bit sRGB->linear table and writes
+// RGBA64 with 16-bit linear channels, the precision the SRGB_LINEAR target
+// needs (an 8-bit linear result bands the darks).
+static uint8_t *downscale_rgba_core(const uint8_t *src, int stride_px,
+                                    int sw, int sh, int kx, int ky, bool linear,
+                                    int *out_w, int *out_h)
 {
     if (out_w)
         *out_w = 0;
@@ -233,7 +261,8 @@ uint8_t *rend_downscale_rgba(const uint8_t *src, int stride_px,
     if (linear && !s_atlas_srgb_lut_ready)
         build_srgb_lut();
 
-    uint8_t *dst = malloc((size_t)dw * (size_t)dh * 4u);
+    const size_t bpp = linear ? 8u : 4u;
+    uint8_t *dst = malloc((size_t)dw * (size_t)dh * bpp);
     if (!dst)
         return NULL;
 
@@ -243,6 +272,7 @@ uint8_t *rend_downscale_rgba(const uint8_t *src, int stride_px,
     // alpha would drag edges toward black.
     const size_t stride = (size_t)stride_px * 4u;
     const unsigned n = (unsigned)kx * (unsigned)ky;
+    const unsigned maxv = linear ? 65535u : 255u;
 
     for (int dy = 0; dy < dh; dy++) {
         for (int dx = 0; dx < dw; dx++) {
@@ -252,10 +282,10 @@ uint8_t *rend_downscale_rgba(const uint8_t *src, int stride_px,
                                      (size_t)(dx * kx) * 4u;
                 for (int x = 0; x < kx; x++) {
                     const uint8_t *p = row + (size_t)x * 4u;
-                    unsigned av = p[3];
-                    unsigned pr = linear ? s_atlas_srgb_to_linear_u8[p[0]] : p[0];
-                    unsigned pg = linear ? s_atlas_srgb_to_linear_u8[p[1]] : p[1];
-                    unsigned pb = linear ? s_atlas_srgb_to_linear_u8[p[2]] : p[2];
+                    unsigned av = linear ? (unsigned)p[3] * 257u : p[3];
+                    unsigned pr = linear ? s_atlas_srgb_to_linear_u16[p[0]] : p[0];
+                    unsigned pg = linear ? s_atlas_srgb_to_linear_u16[p[1]] : p[1];
+                    unsigned pb = linear ? s_atlas_srgb_to_linear_u16[p[2]] : p[2];
                     r += (uint64_t)pr * av;
                     g += (uint64_t)pg * av;
                     b += (uint64_t)pb * av;
@@ -263,15 +293,32 @@ uint8_t *rend_downscale_rgba(const uint8_t *src, int stride_px,
                 }
             }
 
-            uint8_t *q = dst + ((size_t)dy * (size_t)dw + (size_t)dx) * 4u;
+            uint8_t *q = dst + ((size_t)dy * (size_t)dw + (size_t)dx) * bpp;
+            unsigned vr = 0, vg = 0, vb = 0;
             if (a > 0) {
-                q[0] = (uint8_t)((r + a / 2) / a);
-                q[1] = (uint8_t)((g + a / 2) / a);
-                q[2] = (uint8_t)((b + a / 2) / a);
-            } else {
-                q[0] = q[1] = q[2] = 0;
+                vr = (unsigned)((r + a / 2) / a);
+                vg = (unsigned)((g + a / 2) / a);
+                vb = (unsigned)((b + a / 2) / a);
             }
-            q[3] = (uint8_t)((a + n / 2) / n);
+            if (vr > maxv)
+                vr = maxv;
+            if (vg > maxv)
+                vg = maxv;
+            if (vb > maxv)
+                vb = maxv;
+            unsigned va = (unsigned)((a + n / 2) / n);
+            if (linear) {
+                uint16_t *w = (uint16_t *)q;
+                w[0] = (uint16_t)vr;
+                w[1] = (uint16_t)vg;
+                w[2] = (uint16_t)vb;
+                w[3] = (uint16_t)va;
+            } else {
+                q[0] = (uint8_t)vr;
+                q[1] = (uint8_t)vg;
+                q[2] = (uint8_t)vb;
+                q[3] = (uint8_t)va;
+            }
         }
     }
 
@@ -280,6 +327,22 @@ uint8_t *rend_downscale_rgba(const uint8_t *src, int stride_px,
     if (out_h)
         *out_h = dh;
     return dst;
+}
+
+uint8_t *rend_downscale_rgba(const uint8_t *src, int stride_px,
+                             int sw, int sh, int kx, int ky,
+                             int *out_w, int *out_h)
+{
+    return downscale_rgba_core(src, stride_px, sw, sh, kx, ky, false,
+                               out_w, out_h);
+}
+
+uint8_t *rend_downscale_rgba64(const uint8_t *src, int stride_px,
+                               int sw, int sh, int kx, int ky,
+                               int *out_w, int *out_h)
+{
+    return downscale_rgba_core(src, stride_px, sw, sh, kx, ky, true,
+                               out_w, out_h);
 }
 
 void rend_pick_shrink_factors(int sw, int sh, int dst_w, int dst_h,
@@ -1103,23 +1166,6 @@ void rend_clamp_pixel_to_viewport(int *px, int *py, int viewport_w, int viewport
 // =============================================================================
 // Glyph atlas packing — GPU-agnostic
 // =============================================================================
-
-void rend_linearize_rgba_in_place(uint8_t *pixels, int w, int h)
-{
-    if (!pixels || w <= 0 || h <= 0)
-        return;
-    if (!s_atlas_srgb_lut_ready)
-        build_srgb_lut();
-
-    size_t n = (size_t)w * h;
-    for (size_t i = 0; i < n; i++) {
-        uint8_t *p = pixels + i * 4;
-        p[0] = s_atlas_srgb_to_linear_u8[p[0]];
-        p[1] = s_atlas_srgb_to_linear_u8[p[1]];
-        p[2] = s_atlas_srgb_to_linear_u8[p[2]];
-        // p[3] (alpha) unchanged
-    }
-}
 
 static uint32_t atlas_hash(void *font_data, int glyph_id, uint32_t color)
 {

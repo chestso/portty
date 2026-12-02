@@ -112,12 +112,23 @@ that shrinks an image — a kitty placement (`c=`/`r=`), an iTerm2
 `image_get_texture` therefore takes the bulk of the shrink on the CPU first.
 `rend_pick_shrink_factors` chooses integer factors `kx`/`ky` (rounded
 `source / destination`, and only when the box is at most half the crop);
-`rend_downscale_rgba` does an exact box average in premultiplied,
-linear-light space (transparent pixels contribute no colour; averaging sRGB
-bytes instead would darken the result relative to the GPU's linear
-sampling). The residual the sampler sees is inside [0.8, 1.25], where its
-2x2 tap is an adequate filter. Shrinks below 2x and all magnifications stay
-with the sampler.
+`rend_downscale_rgba64` does an exact box average in premultiplied,
+linear-light space and writes 16-bit linear channels (transparent pixels
+contribute no colour; averaging sRGB bytes instead would darken the result
+relative to the GPU's linear sampling). The residual the sampler sees is
+inside [0.8, 1.25], where its 2x2 tap is an adequate filter. Shrinks below
+2x and all magnifications stay with the sampler.
+
+The reduced pixels are uploaded directly: on the linear-light path image and
+Lottie textures hold `RGBA64` with 16-bit linear channels and are tagged
+`SRGB_LINEAR`, so SDL passes them to the `RGBA64_FLOAT` target unchanged.
+Eight-bit linear storage would preserve only a fraction of the source's dark
+levels (sRGB 13..17 collapse into one), which shows up as banding in exactly
+the smooth shadows a photograph has.
+
+On the sRGB fallback path (no linear target) the textures stay `RGBA32` with
+the source's sRGB bytes and the CPU reduction averages sRGB
+(`rend_downscale_rgba`), because the destination is not linear.
 
 A reduced texture holds only its crop, so the draw uses the whole texture
 and ignores the requested source rect; a native texture holds the whole

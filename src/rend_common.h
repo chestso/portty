@@ -58,10 +58,16 @@ bool is_regional_indicator(uint32_t cp);
 float rend_srgb_to_linear(uint8_t v);
 uint8_t rend_linear_to_srgb(float lin);
 
-// Convert RGBA pixel data from sRGB to linear in-place. Used for sixel/lottie
-// textures on the linear-light path so they round-trip correctly through the
-// SRGB_LINEAR render target. Alpha channel is preserved unchanged.
-void rend_linearize_rgba_in_place(uint8_t *pixels, int w, int h);
+// Decode RGBA8 sRGB pixels to RGBA64 linear (`dst` is w*h*8 bytes, 16-bit
+// channels). Used for sixel/lottie textures on the linear-light path so they
+// round-trip correctly through the SRGB_LINEAR render target. Alpha is
+// preserved unchanged.
+//
+// The destination channels are 16-bit on purpose: the linear encoding
+// compresses the darks, so a linear value held in 8 bits collapses sRGB
+// 13..17 into a single level and turns a dark gradient into bands. Sixteen
+// bits resolve every 8-bit sRGB level exactly.
+void rend_linearize_rgba64(const uint8_t *src, uint8_t *dst, int w, int h);
 
 // Nerd Fonts v2 -> v3 codepoint translation. Returns the v3 equivalent if
 // `cp` is in the legacy U+F900-U+FAFF range, otherwise returns `cp` unchanged.
@@ -196,16 +202,22 @@ GlyphBitmap *rend_downscale_bitmap(GlyphBitmap *src, int max_w, int max_h);
 //
 // `src` points at the region's first pixel, which need not be the buffer
 // origin: `stride_px` is the row stride in pixels (the source buffer width).
-// With `linear`, RGB is decoded through the sRGB->linear LUT while averaging
-// (alpha is always linear), matching the linear-light compositing path: an
-// image averaged in sRGB space would come out too dark.
 //
 // Returns a malloc'd (sw/kx) x (sh/ky) RGBA8 buffer, or NULL when kx == ky
 // == 1 (nothing to do) or on allocation failure. `*out_w`/`*out_h` receive
 // the reduced size.
 uint8_t *rend_downscale_rgba(const uint8_t *src, int stride_px,
-                             int sw, int sh, int kx, int ky, bool linear,
+                             int sw, int sh, int kx, int ky,
                              int *out_w, int *out_h);
+
+// The linear-light variant of rend_downscale_rgba: decodes RGB through the
+// sRGB->linear transfer function while averaging and writes RGBA64 with
+// 16-bit linear channels (8 bytes per pixel), the precision the SRGB_LINEAR
+// target needs to keep darks from banding. Averaging the sRGB bytes instead
+// would make a downscaled image too dark. Same contract otherwise.
+uint8_t *rend_downscale_rgba64(const uint8_t *src, int stride_px,
+                               int sw, int sh, int kx, int ky,
+                               int *out_w, int *out_h);
 
 // Pick the integer shrink factors for drawing a sw x sh crop into a
 // dst_w x dst_h box. k == 1 means "let the GPU sampler do it" (a shrink
