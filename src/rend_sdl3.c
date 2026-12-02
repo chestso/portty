@@ -1039,30 +1039,27 @@ static void render_cell(RendererSdl3Data *data, TerminalBackend *term,
         int avail_w = columns_to_consume * data->cell_width;
         int avail_h = data->cell_height;
 
-        // Atlas key: sentinel font_data + codepoint as glyph_id.
-        // Color is baked into the bitmap (like color emoji), so use
-        // the fg color as the color_key to get per-color caching.
-        uint32_t color_key = ((uint32_t)r << 16) | ((uint32_t)g << 8) | b;
+        // Atlas key: sentinel font_data + codepoint as glyph_id. The bitmap
+        // is a coverage mask (white ink, coverage in alpha), so one entry
+        // serves every foreground colour and the blit tints it with the
+        // cell's fg exactly as it does a font glyph.
         RendSdl3AtlasEntry *entry =
             rend_sdl3_atlas_lookup(&data->atlas, BOXDRAW_FONT_DATA,
-                                   (int)bd_cp, color_key);
+                                   (int)bd_cp, 0xFFFFFF);
 
         if (!entry && atlas_inserts_allowed()) {
             GlyphBitmap *bmp = rend_boxdraw_render(bd_cp,
                                                    data->cell_width,
-                                                   data->cell_height,
-                                                   r, g, b);
+                                                   data->cell_height);
             if (bmp) {
                 entry = rend_sdl3_atlas_insert(&data->atlas, BOXDRAW_FONT_DATA,
-                                               (int)bd_cp, color_key, bmp, false);
+                                               (int)bd_cp, 0xFFFFFF, bmp, false);
                 free(bmp->pixels);
                 free(bmp);
             }
         }
 
         if (!populate_only && entry) {
-            // Box-drawing bitmaps carry coverage in alpha (like text glyphs),
-            // not baked color. Use the glyph-coverage shader for proper blending.
             blit_glyph(data->renderer, &data->atlas, entry,
                        cell_x, cell_y, 0, 0,
                        avail_w, avail_h, data->font_ascent,

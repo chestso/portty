@@ -21,10 +21,16 @@ typedef struct
 {
     uint8_t *pixels; // RGBA, 4 bytes/pixel
     int width, height;
-    uint8_t r, g, b; // current draw color
-    uint8_t alpha;   // current alpha (255 = opaque)
+    uint8_t r, g, b; // ink color, written unpremultiplied (white for glyphs)
+    uint8_t alpha;   // coverage of the pixels written (255 = opaque)
     bool blend;      // blend mode (true = alpha-composite, false = overwrite)
 } BoxDrawCtx;
+
+// Glyph bitmaps carry coverage in alpha and a colour-invariant ink in RGB —
+// the same convention as a FreeType coverage bitmap. The renderer tints the
+// bitmap with the cell's foreground at draw time (SDL texture colour mod), so
+// the ink here must stay white and unpremultiplied: baking the foreground in
+// would multiply it in twice.
 
 static void ctx_fill_rect(BoxDrawCtx *ctx, int x, int y, int w, int h)
 {
@@ -39,9 +45,9 @@ static void ctx_fill_rect(BoxDrawCtx *ctx, int x, int y, int w, int h)
             int idx = (py * ctx->width + px) * 4;
             if (ctx->blend) {
                 float a = (float)ctx->alpha / 255.0f;
-                ctx->pixels[idx + 0] = (uint8_t)(ctx->r * a + ctx->pixels[idx + 0] * (1.0f - a));
-                ctx->pixels[idx + 1] = (uint8_t)(ctx->g * a + ctx->pixels[idx + 1] * (1.0f - a));
-                ctx->pixels[idx + 2] = (uint8_t)(ctx->b * a + ctx->pixels[idx + 2] * (1.0f - a));
+                ctx->pixels[idx + 0] = ctx->r;
+                ctx->pixels[idx + 1] = ctx->g;
+                ctx->pixels[idx + 2] = ctx->b;
                 ctx->pixels[idx + 3] = (uint8_t)(255 * a + ctx->pixels[idx + 3] * (1.0f - a));
             } else {
                 ctx->pixels[idx + 0] = ctx->r;
@@ -79,9 +85,9 @@ static void ctx_draw_point(BoxDrawCtx *ctx, float x, float y)
     int idx = (py * ctx->width + px) * 4;
     if (ctx->blend) {
         float a = (float)ctx->alpha / 255.0f;
-        ctx->pixels[idx + 0] = (uint8_t)(ctx->r * a + ctx->pixels[idx + 0] * (1.0f - a));
-        ctx->pixels[idx + 1] = (uint8_t)(ctx->g * a + ctx->pixels[idx + 1] * (1.0f - a));
-        ctx->pixels[idx + 2] = (uint8_t)(ctx->b * a + ctx->pixels[idx + 2] * (1.0f - a));
+        ctx->pixels[idx + 0] = ctx->r;
+        ctx->pixels[idx + 1] = ctx->g;
+        ctx->pixels[idx + 2] = ctx->b;
         ctx->pixels[idx + 3] = (uint8_t)(255 * a + ctx->pixels[idx + 3] * (1.0f - a));
     } else {
         ctx->pixels[idx + 0] = ctx->r;
@@ -930,15 +936,15 @@ static void boxdraw_render_to_ctx(BoxDrawCtx *ctx, uint32_t cp,
 }
 
 // Public API: render a box-drawing character to a GlyphBitmap.
-// The bitmap is cell-sized (w×h) with centered=true, RGBA pixels,
-// and is intended to be inserted into the texture atlas like a font glyph.
+// The bitmap is cell-sized (w×h) with centered=true, RGBA pixels, and holds
+// white ink with coverage in alpha, so the caller tints it per cell by the
+// foreground colour. It is inserted into the texture atlas like a font glyph.
 //
 // Diagonal characters (U+2571-U+2573) get 10% proportional margins on all
 // sides.  The line direction uses the exact cell aspect ratio rather than
 // the rounded bitmap dimensions, so the slope is not distorted by margin
 // rounding and stacked cells produce seamless diagonals.
-GlyphBitmap *rend_boxdraw_render(uint32_t cp, int cell_w, int cell_h,
-                                 uint8_t r, uint8_t g, uint8_t b)
+GlyphBitmap *rend_boxdraw_render(uint32_t cp, int cell_w, int cell_h)
 {
     bool is_diagonal = (cp >= 0x2571 && cp <= 0x2573);
     int margin_x = is_diagonal ? (int)roundf((float)cell_w * 0.10f) : 0;
@@ -972,13 +978,14 @@ GlyphBitmap *rend_boxdraw_render(uint32_t cp, int cell_w, int cell_h,
         .pixels = bmp->pixels,
         .width = bmp_w,
         .height = bmp_h,
-        .r = r,
-        .g = g,
-        .b = b,
+        .r = 255,
+        .g = 255,
+        .b = 255,
         .alpha = 255,
         .blend = false,
     };
 
-    boxdraw_render_to_ctx(&ctx, cp, cell_w, cell_h, margin_x, margin_y, r, g, b);
+    boxdraw_render_to_ctx(&ctx, cp, cell_w, cell_h, margin_x, margin_y, 255, 255,
+                          255);
     return bmp;
 }

@@ -539,10 +539,10 @@ bool rend_boxdraw_is_supported(uint32_t cp);
 
 // Render a box drawing or block element character into a CPU-side RGBA
 // pixel buffer (GlyphBitmap). The bitmap is cell-sized with centered=true
-// so the atlas pipeline places it at the cell centre.
+// so the atlas pipeline places it at the cell centre. Ink is white with
+// coverage in alpha; the renderer tints it with the cell's foreground.
 // Caller must free: free(bmp->pixels); free(bmp);
-GlyphBitmap *rend_boxdraw_render(uint32_t cp, int cell_w, int cell_h,
-                                 uint8_t r, uint8_t g, uint8_t b);
+GlyphBitmap *rend_boxdraw_render(uint32_t cp, int cell_w, int cell_h);
 
 // Sentinel font_data pointer used as the atlas key for box-drawing
 // glyphs, distinguishing them from real font glyphs.

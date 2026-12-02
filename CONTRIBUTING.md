@@ -158,7 +158,7 @@ cd build && make check
 | `test_paste_normalize`    | Clipboard line-ending normalization                                                                 |
 | `test_shell_quote`        | Shell quoting of dropped file paths (POSIX + Windows styles, join)                                  |
 | `test_scroll`             | Mouse-wheel scroll logic (sub-tick accumulation)                                                    |
-| `test_boxdraw`            | Procedural box-drawing alignment (CPU pixel buffer)                                                 |
+| `test_boxdraw`            | Procedural box-drawing alignment and coverage-mask ink (CPU pixel buffer)                           |
 | `test_cursor_render`      | Cursor-only render regression test                                                                  |
 | `test_rend_common`        | Shared GPU-agnostic renderer helpers                                                                |
 | `test_vs15_routing`       | VS15 emoji routing regression test                                                                  |

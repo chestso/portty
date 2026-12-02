@@ -105,7 +105,7 @@ static int col_last(const GlyphBitmap *bmp, int x, int y0, int y1)
 
 static GlyphBitmap *draw_cp(uint32_t cp)
 {
-    return rend_boxdraw_render(cp, CELL_W, CELL_H, 255, 255, 255);
+    return rend_boxdraw_render(cp, CELL_W, CELL_H);
 }
 
 static void free_bmp(GlyphBitmap *bmp)
@@ -519,7 +519,7 @@ static void test_rounded_corner_large_cell(void)
     int big_w = 36, big_h = 72;
     int cx = big_w / 2, cy = big_h / 2;
 
-    GlyphBitmap *bmp = rend_boxdraw_render(0x256D, big_w, big_h, 255, 255, 255);
+    GlyphBitmap *bmp = rend_boxdraw_render(0x256D, big_w, big_h);
     ASSERT_NOT_NULL(bmp);
     ASSERT_TRUE(col_count(bmp, cx, 0, big_h - 1) > 0);
 
@@ -539,7 +539,7 @@ static void test_diagonal_proportional_margins(void)
     int cell_w = 32, cell_h = 96;
 
     /* ╱ U+2571 */
-    GlyphBitmap *bmp = rend_boxdraw_render(0x2571, cell_w, cell_h, 255, 255, 255);
+    GlyphBitmap *bmp = rend_boxdraw_render(0x2571, cell_w, cell_h);
     ASSERT_NOT_NULL(bmp);
 
     int expected_margin_x = (int)roundf((float)cell_w * 0.10f);
@@ -552,14 +552,14 @@ static void test_diagonal_proportional_margins(void)
     free_bmp(bmp);
 
     /* ╲ U+2572 */
-    bmp = rend_boxdraw_render(0x2572, cell_w, cell_h, 255, 255, 255);
+    bmp = rend_boxdraw_render(0x2572, cell_w, cell_h);
     ASSERT_NOT_NULL(bmp);
     ASSERT_EQ(bmp->width, expected_w);
     ASSERT_EQ(bmp->height, expected_h);
     free_bmp(bmp);
 
     /* ╳ U+2573 */
-    bmp = rend_boxdraw_render(0x2573, cell_w, cell_h, 255, 255, 255);
+    bmp = rend_boxdraw_render(0x2573, cell_w, cell_h);
     ASSERT_NOT_NULL(bmp);
     ASSERT_EQ(bmp->width, expected_w);
     ASSERT_EQ(bmp->height, expected_h);
@@ -578,7 +578,7 @@ static void test_diagonal_lines_reach_bitmap_corners(void)
     int bmp_h = cell_h + 2 * margin_y;
 
     /* ╱ U+2571: bottom-left to top-right */
-    GlyphBitmap *bmp = rend_boxdraw_render(0x2571, cell_w, cell_h, 255, 255, 255);
+    GlyphBitmap *bmp = rend_boxdraw_render(0x2571, cell_w, cell_h);
     ASSERT_NOT_NULL(bmp);
 
     /* Check that line reaches near bottom-left corner */
@@ -603,7 +603,7 @@ static void test_diagonal_lines_reach_bitmap_corners(void)
     free_bmp(bmp);
 
     /* ╲ U+2572: top-left to bottom-right */
-    bmp = rend_boxdraw_render(0x2572, cell_w, cell_h, 255, 255, 255);
+    bmp = rend_boxdraw_render(0x2572, cell_w, cell_h);
     ASSERT_NOT_NULL(bmp);
 
     /* Check that line reaches near top-left corner */
@@ -634,7 +634,7 @@ static void test_diagonal_margins_scale_with_cell_size(void)
 {
     /* Small cell (low DPI) */
     int cell_w = 10, cell_h = 22;
-    GlyphBitmap *bmp = rend_boxdraw_render(0x2571, cell_w, cell_h, 255, 255, 255);
+    GlyphBitmap *bmp = rend_boxdraw_render(0x2571, cell_w, cell_h);
     ASSERT_NOT_NULL(bmp);
     int margin_x = (int)roundf((float)cell_w * 0.10f);
     int margin_y = (int)roundf((float)cell_h * 0.10f);
@@ -645,7 +645,7 @@ static void test_diagonal_margins_scale_with_cell_size(void)
     /* Medium cell (medium DPI) */
     cell_w = 20;
     cell_h = 44;
-    bmp = rend_boxdraw_render(0x2571, cell_w, cell_h, 255, 255, 255);
+    bmp = rend_boxdraw_render(0x2571, cell_w, cell_h);
     ASSERT_NOT_NULL(bmp);
     margin_x = (int)roundf((float)cell_w * 0.10f);
     margin_y = (int)roundf((float)cell_h * 0.10f);
@@ -656,7 +656,7 @@ static void test_diagonal_margins_scale_with_cell_size(void)
     /* Large cell (high DPI) */
     cell_w = 40;
     cell_h = 88;
-    bmp = rend_boxdraw_render(0x2571, cell_w, cell_h, 255, 255, 255);
+    bmp = rend_boxdraw_render(0x2571, cell_w, cell_h);
     ASSERT_NOT_NULL(bmp);
     margin_x = (int)roundf((float)cell_w * 0.10f);
     margin_y = (int)roundf((float)cell_h * 0.10f);
@@ -685,7 +685,7 @@ static void test_diagonal_slope_matches_cell_aspect_ratio(void)
     int cell_w = 12, cell_h = 55;
 
     /* ╱ U+2571: bottom-left to top-right (negative slope) */
-    GlyphBitmap *bmp = rend_boxdraw_render(0x2571, cell_w, cell_h, 255, 255, 255);
+    GlyphBitmap *bmp = rend_boxdraw_render(0x2571, cell_w, cell_h);
     ASSERT_NOT_NULL(bmp);
 
     /* Least-squares regression: slope = (N*Sxy - Sx*Sy) / (N*Sxx - Sx*Sx) */
@@ -715,7 +715,7 @@ static void test_diagonal_slope_matches_cell_aspect_ratio(void)
     free_bmp(bmp);
 
     /* ╲ U+2572: top-left to bottom-right (positive slope) */
-    bmp = rend_boxdraw_render(0x2572, cell_w, cell_h, 255, 255, 255);
+    bmp = rend_boxdraw_render(0x2572, cell_w, cell_h);
     ASSERT_NOT_NULL(bmp);
 
     n = 0;
@@ -745,6 +745,52 @@ static void test_diagonal_slope_matches_cell_aspect_ratio(void)
     free_bmp(bmp);
 }
 
+/* Test: the bitmap is a coverage mask, not a painted image.
+ *
+ * Every touched pixel must carry the ink colour (white) unchanged, with the
+ * coverage in the alpha channel — the convention a FreeType coverage bitmap
+ * follows. The renderer multiplies the bitmap by the cell's foreground colour
+ * when it draws, so ink that was already scaled by the coverage (the old
+ * blend path wrote fg*a into RGB) or by the foreground itself darkens every
+ * anti-aliased edge and every block element twice. */
+static void test_bitmap_ink_is_coverage_only(void)
+{
+    /* A full block: opaque white everywhere it is set. */
+    GlyphBitmap *bmp = draw_cp(0x2588);
+    ASSERT_NOT_NULL(bmp);
+    int aa = 0;
+    for (int y = 0; y < bmp->height; y++) {
+        for (int x = 0; x < bmp->width; x++) {
+            const uint8_t *p = bmp->pixels + (y * bmp->width + x) * 4;
+            if (p[3] == 0)
+                continue;
+            ASSERT_EQ(p[0], 255);
+            ASSERT_EQ(p[1], 255);
+            ASSERT_EQ(p[2], 255);
+        }
+    }
+    free_bmp(bmp);
+
+    /* A diagonal is anti-aliased, so it must have partially covered pixels
+     * for the assertion to mean anything. */
+    bmp = draw_cp(0x2571);
+    ASSERT_NOT_NULL(bmp);
+    for (int y = 0; y < bmp->height; y++) {
+        for (int x = 0; x < bmp->width; x++) {
+            const uint8_t *p = bmp->pixels + (y * bmp->width + x) * 4;
+            if (p[3] == 0)
+                continue;
+            if (p[3] != 255)
+                aa++;
+            ASSERT_EQ(p[0], 255);
+            ASSERT_EQ(p[1], 255);
+            ASSERT_EQ(p[2], 255);
+        }
+    }
+    ASSERT_TRUE(aa > 0);
+    free_bmp(bmp);
+}
+
 int main(int argc, char *argv[])
 {
     test_parse_args(argc, argv);
@@ -766,6 +812,7 @@ int main(int argc, char *argv[])
     RUN_TEST(test_diagonal_lines_reach_bitmap_corners);
     RUN_TEST(test_diagonal_margins_scale_with_cell_size);
     RUN_TEST(test_diagonal_slope_matches_cell_aspect_ratio);
+    RUN_TEST(test_bitmap_ink_is_coverage_only);
 
     TEST_SUMMARY();
 }
