@@ -74,7 +74,7 @@ Run these from `build/`:
 - `make install` — install to `$prefix` (default `$HOME/.local`); compiles terminfo via `tic`; on Windows, also creates a Start Menu shortcut
 - `make format` — clang-format on `src/` and `tests/`, shfmt on `scripts/`, black on `contrib/`, dprint on Markdown
 - `make bear` — produce `compile_commands.json` for clangd
-- `make regen-shaders` — recompile the GPU glyph-coverage fragment shader (requires glslangValidator; run it as `make -C build/src regen-shaders`)
+- `make regen-shaders` — recompile the GPU fragment shaders (glyph coverage, sRGB8 decode) into their committed SPIR-V headers (requires glslangValidator; run it as `make -C build/src regen-shaders`)
 - `make regen-icon` — regenerate the embedded window icon PNG header from the source SVG (requires rsvg-convert; `make -C build/src regen-icon`)
 - `make dist-portable` — Windows-only: stage exe + DLLs + terminfo into a self-contained ZIP
 

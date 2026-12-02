@@ -126,6 +126,39 @@ static uint16_t float_to_half(float f)
     return (uint16_t)(sign | half);
 }
 
+// IEEE-754 binary16 -> binary32. Exact: every half value is representable in
+// float, so this only re-biases the exponent and pads the mantissa (a
+// subnormal half becomes a normal float).
+static float half_to_float(uint16_t h)
+{
+    uint32_t sign = (uint32_t)(h >> 15) << 31;
+    uint32_t exp = (h >> 10) & 0x1fu;
+    uint32_t mant = h & 0x3ffu;
+    uint32_t bits;
+
+    if (exp == 0x1fu) {
+        bits = sign | 0x7f800000u | (mant << 13);
+    } else if (exp == 0) {
+        if (mant == 0) {
+            bits = sign;
+        } else {
+            int shift = 0;
+            while (!(mant & 0x400u)) {
+                mant <<= 1;
+                shift++;
+            }
+            bits = sign | ((uint32_t)(127 - 15 - shift + 1) << 23) |
+                   ((mant & 0x3ffu) << 13);
+        }
+    } else {
+        bits = sign | ((exp + (127 - 15)) << 23) | (mant << 13);
+    }
+
+    float f;
+    memcpy(&f, &bits, sizeof(f));
+    return f;
+}
+
 static void build_srgb_lut(void)
 {
     for (int i = 0; i < 256; i++) {
@@ -281,6 +314,19 @@ void rend_linearize_rgba16f(const uint8_t *src, uint8_t *dst, int w, int h)
         q[1] = s_atlas_srgb_to_linear_f16[p[1]];
         q[2] = s_atlas_srgb_to_linear_f16[p[2]];
         q[3] = s_atlas_alpha_to_f16[p[3]];
+    }
+}
+
+void rend_linear_upload_lut(float rgb[256], float alpha[256])
+{
+    if (!rgb || !alpha)
+        return;
+    if (!s_atlas_srgb_lut_ready)
+        build_srgb_lut();
+
+    for (int i = 0; i < 256; i++) {
+        rgb[i] = half_to_float(s_atlas_srgb_to_linear_f16[i]);
+        alpha[i] = half_to_float(s_atlas_alpha_to_f16[i]);
     }
 }
 

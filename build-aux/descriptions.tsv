@@ -3,7 +3,8 @@
 # Consumed by build-aux/add-header.sh. Paths are relative to the repo root.
 # Generated files do NOT appear here — their banners are baked into the
 # generators (build-aux/bin2c.sh): src/portty_icon_png.h,
-# src/portty_logo_png.h and src/shaders/glyph_coverage_frag_spv.h.
+# src/portty_logo_png.h, src/shaders/glyph_coverage_frag_spv.h and
+# src/shaders/srgb8_decode_frag_spv.h.
 
 src/backend_sdl3.c	SDL3 platform backend, event loop, and window management
 src/base64.c	Base64 encoder and decoder
@@ -42,7 +43,7 @@ src/rend_boxdraw.c	Procedural box-drawing glyph rasterization
 src/rend_common.c	GPU-agnostic renderer helpers: emoji routing and style cascades
 src/rend_sdl3.c	SDL3 GPU renderer main pipeline
 src/rend_sdl3_atlas.c	Texture atlas: shelf packing, hashing, and LRU eviction
-src/rend_sdl3_shader.c	SDL_GPU glyph-coverage shader plumbing
+src/rend_sdl3_shader.c	SDL_GPU fragment-shader plumbing (glyph curve, sRGB8 decode)
 src/term.c	Terminal abstraction: wrappers, selection, and shared logic
 src/term_cfr.c	Coffer-backed VT terminal bridge (TerminalBackend)
 src/timer.c	Event-driven timer manager
@@ -121,7 +122,7 @@ src/qoi_writer.h	RGBA pixel buffers to QOI encoding interface
 src/rend_common.h	GPU-agnostic renderer helper interface
 src/rend_sdl3.h	SDL3 GPU renderer interface
 src/rend_sdl3_atlas.h	Texture atlas interface
-src/rend_sdl3_shader.h	SDL_GPU glyph-coverage shader interface
+src/rend_sdl3_shader.h	SDL_GPU fragment-shader interfaces
 src/term.h	Terminal abstraction interface
 src/term_cfr.h	Coffer-backed VT terminal bridge interface
 src/term_colors.c	Portty-specific terminal color defaults sourced from coffer

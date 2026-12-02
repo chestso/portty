@@ -76,6 +76,13 @@ void rend_linearize_rgba64(const uint8_t *src, uint8_t *dst, int w, int h);
 // band.
 void rend_linearize_rgba16f(const uint8_t *src, uint8_t *dst, int w, int h);
 
+// The exact linear values the RGBA16F upload carries for every 8-bit sRGB
+// level (`rgb`) and every alpha level (`alpha`), widened back to float. A GPU
+// shader looks these up to decode an 8-bit sRGB texture into the linear-light
+// target, so that upload composites exactly as rend_linearize_rgba16f()
+// does — the half-float rounding is part of the value.
+void rend_linear_upload_lut(float rgb[256], float alpha[256]);
+
 // Nerd Fonts v2 -> v3 codepoint translation. Returns the v3 equivalent if
 // `cp` is in the legacy U+F900-U+FAFF range, otherwise returns `cp` unchanged.
 uint32_t rend_nf_translate_codepoint(uint32_t cp);

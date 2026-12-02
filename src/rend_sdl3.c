@@ -270,24 +270,32 @@ static uint8_t *linearize_for_upload(RendererSdl3Data *data, const uint8_t *src,
     return copy;
 }
 
-// Create an upload texture for the active compositing space. On the
-// linear-light path `half_float` selects RGBA16F (Lottie frames, re-uploaded
-// every tick) or RGBA64 (images, uploaded once); both carry linear channels
-// and are tagged SRGB_LINEAR so SDL hands them to the linear target unchanged.
-// Only RGBA16F is a texture format the GPU renderer accepts directly; integer
-// RGBA64 makes SDL convert every upload in software.
-static SDL_Texture *upload_texture_create(RendererSdl3Data *data, int w, int h,
-                                          bool half_float)
+// Bytes per pixel an upload texture of `format` takes, for the update pitch.
+static size_t upload_bpp(UploadFormat format)
 {
-    if (!data->linear_ok)
+    return (format == UPLOAD_LINEAR16 || format == UPLOAD_LINEAR16F) ? 8u : 4u;
+}
+
+// Create an upload texture for `format`. UPLOAD_SRGB8 and UPLOAD_SRGB8_DECODE
+// are plain 8-bit RGBA32 textures: the first is drawn untouched (legacy sRGB
+// blending), the second is decoded by the Lottie draw shader. The two linear
+// formats carry 16-bit channels and are tagged SRGB_LINEAR so SDL hands them
+// to the linear target unchanged. Only RGBA16F is a texture format the GPU
+// renderer accepts directly; integer RGBA64 makes SDL convert every upload in
+// software.
+static SDL_Texture *upload_texture_create(RendererSdl3Data *data, int w, int h,
+                                          UploadFormat format)
+{
+    if (format == UPLOAD_SRGB8 || format == UPLOAD_SRGB8_DECODE)
         return SDL_CreateTexture(data->renderer, SDL_PIXELFORMAT_RGBA32,
                                  SDL_TEXTUREACCESS_STATIC, w, h);
     SDL_PropertiesID props = SDL_CreateProperties();
     if (!props)
         return NULL;
     SDL_SetNumberProperty(props, SDL_PROP_TEXTURE_CREATE_FORMAT_NUMBER,
-                          half_float ? SDL_PIXELFORMAT_RGBA64_FLOAT
-                                     : SDL_PIXELFORMAT_RGBA64);
+                          format == UPLOAD_LINEAR16F
+                              ? SDL_PIXELFORMAT_RGBA64_FLOAT
+                              : SDL_PIXELFORMAT_RGBA64);
     SDL_SetNumberProperty(props, SDL_PROP_TEXTURE_CREATE_COLORSPACE_NUMBER,
                           SDL_COLORSPACE_SRGB_LINEAR);
     SDL_SetNumberProperty(props, SDL_PROP_TEXTURE_CREATE_ACCESS_NUMBER,
@@ -438,6 +446,20 @@ bool rend_sdl3_init(RendererSdl3Data *data, SDL_Window *window_handle,
     vlog("Glyph curve: %s\n",
          data->glyph_shader ? "GPU shader (luminance-scaled)" : "baked LUT (uniform)");
 
+    // 8-bit Lottie upload decode. Halves the per-tick upload and drops the
+    // CPU linearize; the shader's table is the value set the RGBA16F upload
+    // carries, so the composited scene is unchanged. Falls back to that 16-bit
+    // upload when the shader cannot be created (logged by the create).
+    data->lottie_decode = NULL;
+    if (data->linear_ok) {
+        float rgb_lut[256], alpha_lut[256];
+        rend_linear_upload_lut(rgb_lut, alpha_lut);
+        data->lottie_decode = rend_decode_shader_create(
+            data->renderer, rgb_lut, alpha_lut);
+        if (!data->lottie_decode)
+            vlog("Lottie upload: CPU linearize (RGBA16F)\n");
+    }
+
     // Initialize glyph atlas
     if (!rend_sdl3_atlas_init(&data->atlas, data->renderer)) {
         vlog("Failed to initialize glyph atlas\n");
@@ -489,6 +511,8 @@ void rend_sdl3_destroy(RendererSdl3Data *data)
     // Destroy GPU glyph-coverage shader (no-op if it was never created)
     rend_shader_destroy(data->glyph_shader);
     data->glyph_shader = NULL;
+    rend_decode_shader_destroy(data->lottie_decode);
+    data->lottie_decode = NULL;
 
     // Destroy panel textures
     panels_free_all(data);
@@ -1490,7 +1514,8 @@ static SDL_Texture *image_cache_store(RendererSdl3Data *data, const CfrImage *im
         e->texture = NULL;
     }
     if (!e->texture) {
-        e->texture = upload_texture_create(data, tw, th, false);
+        e->texture = upload_texture_create(
+            data, tw, th, data->linear_ok ? UPLOAD_LINEAR16 : UPLOAD_SRGB8);
         if (!e->texture)
             return NULL;
         SDL_SetTextureBlendMode(e->texture, SDL_BLENDMODE_BLEND);
@@ -1763,12 +1788,13 @@ static void lottie_cache_reconcile(RendererSdl3Data *data,
 
 // Convert the raster's straight-alpha sRGB pixels to the active compositing
 // space. The staging allocation is reused; unchanged frames never reach here.
-// On the linear path the staging buffer holds RGBA16F so the upload matches
-// the texture's native format and SDL does not convert it pixel by pixel.
+// Only UPLOAD_LINEAR16F needs the conversion: the 8-bit modes hand the raster
+// straight to SDL, and the decode shader reads the sRGB levels at draw time.
 static const uint8_t *lottie_upload_pixels(RendererSdl3Data *data,
-                                           const LottieFrame *frame)
+                                           const LottieFrame *frame,
+                                           UploadFormat format)
 {
-    if (!data->linear_ok)
+    if (format != UPLOAD_LINEAR16F)
         return frame->rgba;
     size_t need = (size_t)frame->w * (size_t)frame->h * 8u;
     if (data->lottie_staging_cap < need) {
@@ -1781,6 +1807,17 @@ static const uint8_t *lottie_upload_pixels(RendererSdl3Data *data,
     rend_linearize_rgba16f(frame->rgba, data->lottie_staging, frame->w,
                            frame->h);
     return data->lottie_staging;
+}
+
+// The upload format for Lottie frames in the current compositing space. The
+// 8-bit decode shader replaces the CPU linearize whenever it could be created;
+// the RGBA16F staging upload stays as the fallback (no SPIR-V on this backend,
+// or a linear renderer output where SDL decodes the texels itself).
+static UploadFormat lottie_upload_mode(const RendererSdl3Data *data)
+{
+    if (!data->linear_ok)
+        return UPLOAD_SRGB8;
+    return data->lottie_decode ? UPLOAD_SRGB8_DECODE : UPLOAD_LINEAR16F;
 }
 
 static SDL_Texture *lottie_get_texture(RendererSdl3Data *data,
@@ -1802,29 +1839,35 @@ static SDL_Texture *lottie_get_texture(RendererSdl3Data *data,
     }
 
     LottieCacheEntry *entry = &data->lottie_cache[slot];
+    UploadFormat format = lottie_upload_mode(data);
     if (entry->texture &&
-        entry->linear16 == data->linear_ok &&
+        entry->upload == format &&
         entry->raster_rev == frame->raster_rev &&
         entry->w == frame->w && entry->h == frame->h)
         return entry->texture;
 
-    const uint8_t *pixels = lottie_upload_pixels(data, frame);
+    const uint8_t *pixels = lottie_upload_pixels(data, frame, format);
     if (!pixels)
         return NULL;
 
     if (entry->texture && (entry->w != frame->w || entry->h != frame->h ||
-                           entry->linear16 != data->linear_ok)) {
+                           entry->upload != format)) {
         SDL_DestroyTexture(entry->texture);
         entry->texture = NULL;
     }
     if (!entry->texture) {
-        entry->texture = upload_texture_create(data, frame->w, frame->h, true);
+        entry->texture = upload_texture_create(data, frame->w, frame->h, format);
         if (!entry->texture)
             return NULL;
         SDL_SetTextureBlendMode(entry->texture, SDL_BLENDMODE_BLEND);
+        /* The raster is drawn at its own device-pixel size (see
+         * render_lottie_layer), so a sampler filter could only blend
+         * sRGB-encoded texels before the decode table sees them. */
+        if (format == UPLOAD_SRGB8_DECODE)
+            SDL_SetTextureScaleMode(entry->texture, SDL_SCALEMODE_NEAREST);
     }
     if (!SDL_UpdateTexture(entry->texture, NULL, pixels,
-                           frame->w * (data->linear_ok ? 8 : 4))) {
+                           frame->w * (int)upload_bpp(format))) {
         SDL_DestroyTexture(entry->texture);
         entry->texture = NULL;
         return NULL;
@@ -1832,7 +1875,7 @@ static SDL_Texture *lottie_get_texture(RendererSdl3Data *data,
     entry->raster_rev = frame->raster_rev;
     entry->w = frame->w;
     entry->h = frame->h;
-    entry->linear16 = data->linear_ok;
+    entry->upload = format;
     return entry->texture;
 }
 
@@ -1855,6 +1898,15 @@ static void render_lottie_layer(RendererSdl3Data *data, TerminalBackend *term,
     int placement_count = 0;
     const CfrImagePlacement *placements =
         terminal_get_image_placements(term, &placement_count);
+
+    /* 8-bit uploads are decoded by the shader; 16-bit linear ones are already
+     * in the target's space. Bound once for the whole layer: the state is
+     * captured per draw command, so other draws are unaffected. */
+    RendDecodeShader *decode = lottie_upload_mode(data) == UPLOAD_SRGB8_DECODE
+                                   ? data->lottie_decode
+                                   : NULL;
+    if (decode)
+        rend_decode_shader_bind(decode);
 
     for (int i = 0; i < count; i++) {
         const CfrLottie *anim = &anims[i];
@@ -1901,6 +1953,9 @@ static void render_lottie_layer(RendererSdl3Data *data, TerminalBackend *term,
                 SDL_SetTextureAlphaModFloat(tex, 1.0f);
         }
     }
+
+    if (decode)
+        rend_decode_shader_unbind(decode);
 }
 
 // ---------------------------------------------------------------------------
@@ -1929,6 +1984,10 @@ static bool populate_atlas(RendererSdl3Data *data, TerminalBackend *term,
 // double-encoded (washed out) by the blit-out. We compensate by sRGB->linear
 // decoding color-glyph texels when they enter the atlas (rend_sdl3_atlas.c,
 // gated on RendSdl3Atlas.linearize_color), so they round-trip exactly too.
+// Images pre-linearise on the CPU into a 16-bit upload; Lottie frames upload
+// 8-bit sRGB and are decoded by the draw shader (src/shaders/srgb8_decode.frag.glsl),
+// whose table carries the values a 16-bit linear upload of the same raster
+// would have.
 
 // Grow-only RGBA64F / SRGB_LINEAR render target, shared by the scene target
 // and the cached grid layer. Reuses *tex when it already covers w×h; otherwise

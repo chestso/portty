@@ -7,6 +7,7 @@
 
 #include "test_helpers.h"
 #include "../src/rend_common.h"
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -49,6 +50,7 @@ static void test_rgba_downscale_drops_partial_block(void);
 static void test_rgba_downscale_premultiplied_alpha(void);
 static void test_rgba_downscale_linear_light(void);
 static void test_linearize_rgba64_roundtrip(void);
+static void test_linear_upload_lut_matches_rgba16f(void);
 
 /* Cursor shape geometry inside the cursor's cell box. */
 static void test_cursor_shape_rect(void);
@@ -1332,6 +1334,7 @@ int main(int argc, char *argv[])
     RUN_TEST(test_rgba_downscale_premultiplied_alpha);
     RUN_TEST(test_rgba_downscale_linear_light);
     RUN_TEST(test_linearize_rgba64_roundtrip);
+    RUN_TEST(test_linear_upload_lut_matches_rgba16f);
     RUN_TEST(test_apply_glyph_layout_passthrough);
     RUN_TEST(test_apply_glyph_layout_center_only);
     RUN_TEST(test_apply_glyph_layout_downscale_centered);
@@ -1664,6 +1667,63 @@ static void test_linearize_rgba64_roundtrip(void)
         ASSERT_EQ(px[i * 4 + 3], (uint16_t)(i * 257));
         ASSERT_EQ(rend_linear_to_srgb(px[i * 4 + 0] / 65535.0f), (uint8_t)i);
     }
+}
+
+/* The GPU decode shader replaces the CPU linearize for the 8-bit Lottie
+ * upload by looking each level up in rend_linear_upload_lut(). That table
+ * has to carry exactly the value the RGBA16F upload writes — half-float
+ * rounding included — or an 8-bit upload composites differently from the
+ * 16-bit one. Expanded here with an independent conversion so the two
+ * cannot agree by construction. */
+static float test_half_to_float(uint16_t h)
+{
+    int sign = (h & 0x8000u) ? -1 : 1;
+    int exp = (h >> 10) & 0x1f;
+    int mant = h & 0x3ff;
+
+    if (exp == 0)
+        return sign * (float)mant * (1.0f / 16777216.0f); /* mant * 2^-24 */
+    if (exp == 0x1f)
+        return mant ? NAN : sign * INFINITY;
+    return sign * ldexpf(1.0f + (float)mant / 1024.0f, exp - 15);
+}
+
+static void test_linear_upload_lut_matches_rgba16f(void)
+{
+    uint8_t src[256 * 4];
+    uint8_t dst[256 * 8];
+    float rgb[256], alpha[256];
+
+    for (int i = 0; i < 256; i++) {
+        src[i * 4 + 0] = (uint8_t)i;
+        src[i * 4 + 1] = (uint8_t)i;
+        src[i * 4 + 2] = (uint8_t)i;
+        src[i * 4 + 3] = (uint8_t)i;
+    }
+
+    rend_linearize_rgba16f(src, dst, 256, 1);
+    rend_linear_upload_lut(rgb, alpha);
+
+    const uint16_t *px = (const uint16_t *)dst;
+    float prev_rgb = -1.0f, prev_alpha = -1.0f;
+    for (int i = 0; i < 256; i++) {
+        ASSERT_TRUE(rgb[i] == test_half_to_float(px[i * 4 + 0]));
+        ASSERT_TRUE(rgb[i] == test_half_to_float(px[i * 4 + 1]));
+        ASSERT_TRUE(rgb[i] == test_half_to_float(px[i * 4 + 2]));
+        ASSERT_TRUE(alpha[i] == test_half_to_float(px[i * 4 + 3]));
+
+        /* A decode of the sRGB levels, not some other monotone table. */
+        ASSERT_TRUE(rgb[i] >= prev_rgb);
+        ASSERT_TRUE(alpha[i] >= prev_alpha);
+        ASSERT_EQ(rend_linear_to_srgb(rgb[i]), (uint8_t)i);
+        prev_rgb = rgb[i];
+        prev_alpha = alpha[i];
+    }
+
+    ASSERT_TRUE(rgb[0] == 0.0f);
+    ASSERT_TRUE(rgb[255] == 1.0f);
+    ASSERT_TRUE(alpha[0] == 0.0f);
+    ASSERT_TRUE(alpha[255] == 1.0f);
 }
 
 static void test_downscale_output_fits_cell_box(void)

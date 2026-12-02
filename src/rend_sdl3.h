@@ -59,13 +59,24 @@ typedef struct PanelRender
     int w, h;         // pixel size of tex (single source of truth)
 } PanelRender;
 
+// How an upload texture's pixels are stored for the active compositing
+// space. Lottie frames use every value; images only the two 16-bit linear
+// ones (and UPLOAD_SRGB8 on the legacy path).
+typedef enum
+{
+    UPLOAD_SRGB8 = 0,    /* 8-bit sRGB bytes, drawn as-is (legacy sRGB blend) */
+    UPLOAD_SRGB8_DECODE, /* 8-bit sRGB bytes, decoded by the draw shader */
+    UPLOAD_LINEAR16,     /* RGBA64 linear, uploaded once (images) */
+    UPLOAD_LINEAR16F,    /* RGBA16F linear, re-uploaded every tick (Lottie) */
+} UploadFormat;
+
 typedef struct LottieCacheEntry
 {
     SDL_Texture *texture;
     uint64_t handle;
     uint32_t raster_rev;
     int w, h;
-    bool linear16; /* texture carries 16-bit linear channels (RGBA64) */
+    UploadFormat upload; /* how texture's pixels are stored */
 } LottieCacheEntry;
 
 typedef struct RendererSdl3Data
@@ -141,6 +152,9 @@ typedef struct RendererSdl3Data
     int gd_top, gd_left, gd_bottom, gd_right;
 
     RendShaderState *glyph_shader;
+    /* 8-bit Lottie upload decode (see rend_sdl3_shader.h); NULL keeps the
+     * RGBA16F staging upload. */
+    RendDecodeShader *lottie_decode;
 
     PanelManager panels;
     PanelRender panel_renders[PORTTY_PANEL_MAX];

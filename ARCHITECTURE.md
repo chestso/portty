@@ -100,14 +100,17 @@ present. Wayland decorations come from libdecor. There is no renderer vtable:
 decoded as they enter the atlas, because SDL linearises draw and vertex colours
 on this path but not sampled texels — without the decode, the present-time
 encode washes colour emoji out. White text-coverage texels are gamma-invariant,
-so text is unaffected. Image and Lottie texels are pre-linearised the same way
-and tagged `SRGB_LINEAR`: a linear value held in 8 bits collapses the darks
-(sRGB 13..17 share one level), so the 16-bit channels keep a dark gradient
-intact through the composite and the present-time encode. Images upload
-`RGBA64` once per image; Lottie frames, re-uploaded every animation tick, use
-`RGBA64_FLOAT` (RGBA16F), the only 16-bit linear format the GPU renderer
-accepts as a texture. Integer `RGBA64` is not supported there, so SDL would
-convert every Lottie upload in software.
+so text is unaffected. Image texels are pre-linearised the same way and tagged
+`SRGB_LINEAR`: a linear value held in 8 bits collapses the darks (sRGB 13..17
+share one level), so the 16-bit channels keep a dark gradient intact through the
+composite and the present-time encode. Images upload `RGBA64` once per image.
+Lottie frames, re-uploaded every animation tick, stay 8-bit sRGB and are decoded
+at draw time by a fragment shader (`src/shaders/srgb8_decode.frag.glsl`): the
+upload is half the bytes and needs no CPU conversion. Its lookup table carries
+the values the `RGBA64_FLOAT` (RGBA16F) upload writes — half-float rounding
+included — so both uploads composite identically; the 16-bit upload remains the
+fallback where SPIR-V is unavailable (D3D12/Metal) or the renderer output is
+linear (SDL would decode the texels itself).
 
 **`TerminalBackend`** is the coffer binding (`term_cfr.c`): a DEC ANSI parser
 (Williams state machine), a page-based grid, a scrollback page ring, reflow and
@@ -585,7 +588,9 @@ in portty.
 - Raster images (sixel, iTerm2, kitty) are owned by the engine and fetched per
   frame (`terminal_get_images`). Lottie definitions, placements and frame
   selection are engine-owned too, but portty's `lottie_raster.c` owns their
-  vector scenes and pixels. Lottie textures key on `(handle, raster_rev)`.
+  vector scenes and pixels. Lottie textures key on `(handle, raster_rev)`, and
+  are re-created when the upload format changes (16-bit linear vs 8-bit
+  decoded).
 - **Client pixels are device pixels.** Raster sizes and cell measurements use
   physical pixels and draw 1:1. The one exception is iTerm2's
   `OSC 1337;ReportCellSize`, whose protocol-defined report is in points and
