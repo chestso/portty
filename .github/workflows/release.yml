@@ -43,6 +43,36 @@ jobs:
           name: portty-source-tarball
           path: artifacts/tarball
 
+      - name: Every artifact carries the tag's own version
+        # Names are stamped from git describe, so a stale artifact from an
+        # earlier run — or a tarball whose `version` file was baked before
+        # the tag — fails here instead of shipping a misnamed release.
+        run: |
+          set -eu
+          v=${GITHUB_REF_NAME#v}
+          echo "tag $GITHUB_REF_NAME -> version $v"
+          ls -l artifacts/macos-arm64-sdl3 artifacts/windows-x86_64-sdl3 artifacts/tarball
+          test -f "artifacts/tarball/portty-$v.tar.gz" || {
+            echo "ERROR: no portty-$v.tar.gz in the tarball artifact" >&2
+            exit 1
+          }
+          test -n "$(ls artifacts/macos-arm64-sdl3/portty-"$v"-macos-*.zip 2>/dev/null)" || {
+            echo "ERROR: the macOS ZIP is not stamped $v" >&2
+            exit 1
+          }
+          test -n "$(ls artifacts/windows-x86_64-sdl3/portty-"$v"-windows-*.zip 2>/dev/null)" || {
+            echo "ERROR: the Windows ZIP is not stamped $v" >&2
+            exit 1
+          }
+          # The file the tarball carries, not just the name it is wrapped in.
+          stamped=$(tar xzf "artifacts/tarball/portty-$v.tar.gz" -O "portty-$v/version" |
+            tr -d '[:space:]')
+          test "$stamped" = "$v" || {
+            echo "ERROR: the tarball's version file says '$stamped', the tag says '$v'" >&2
+            exit 1
+          }
+          echo "  every artifact is stamped $v"
+
       - name: Create GitHub release
         uses: softprops/action-gh-release@v3
         with:
@@ -52,3 +82,80 @@ jobs:
             artifacts/tarball/portty-*.tar.gz
           generate_release_notes: false
           fail_on_unmatched_files: true
+
+  # The release asset is what users download, so test exactly those bytes:
+  # pull the published ZIP back from the release and prove it on a real
+  # arm64 Mac — signatures, bundle-relative edges, the bundled terminfo,
+  # and a rendered frame from the packaged binary.
+  verify-macos:
+    name: Verify published macOS asset
+    needs: release
+    runs-on: macos-latest
+    steps:
+      - name: Download the published macOS asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --pattern 'portty-*-macos-*-sdl3.zip' --dir published
+          archives=(published/portty-*-macos-*-sdl3.zip)
+          test "${#archives[@]}" -eq 1
+
+      - name: Verify the published bundle
+        run: |
+          package_dir=$(mktemp -d "$RUNNER_TEMP/portty-release.XXXXXX")
+          ditto -x -k published/portty-*-macos-*-sdl3.zip "$package_dir"
+          apps=("$package_dir"/*/Portty.app)
+          test "${#apps[@]}" -eq 1
+          app="${apps[0]}"
+          for binary in "$app/Contents/MacOS/portty.real" "$app/Contents/Frameworks/"*; do
+            codesign --verify --strict "$binary"
+            bad=$(otool -l "$binary" |
+              awk '$1 == "cmd" { want = ($2 ~ /^LC_(LOAD|LOAD_WEAK|REEXPORT|LOAD_UPWARD|LAZY_LOAD)_DYLIB$/) }
+                   want && $1 == "name" { sub(/^[[:space:]]*name /, ""); sub(/ \(offset [0-9]+\)$/, ""); print; want = 0 }' |
+              grep -vE '^(/usr/lib/|/System/Library/|@loader_path/)' || true)
+            if [ -n "$bad" ]; then
+              echo "ERROR: $binary keeps build-machine references:" >&2
+              printf '%s\n' "$bad" >&2
+              exit 1
+            fi
+          done
+          # The launcher advertises the bundled terminfo through TERMINFO_DIRS, so
+          # a bundle that lost it is incomplete even though it still launches.
+          # tic names the leaf directory after the ncurses build (a wide build
+          # hex-encodes it), so locate the entry rather than assume a path.
+          terminfo_dir="$app/Contents/Resources/share/terminfo"
+          entry=$(find "$terminfo_dir" -type f -name portty-256color -print -quit)
+          if [ -z "$entry" ]; then
+            echo "ERROR: the bundle carries no portty-256color entry; it contains:" >&2
+            find "$terminfo_dir" -print >&2
+            exit 1
+          fi
+          TERMINFO_DIRS="$terminfo_dir" infocmp portty-256color >/dev/null
+          out=$("$app/Contents/MacOS/portty" --version)
+          echo "  $out"
+          printf '%s\n' "$out" | grep -q "${GITHUB_REF_NAME#v}" || {
+            echo "ERROR: the published bundle does not report ${GITHUB_REF_NAME#v}" >&2
+            exit 1
+          }
+          echo "PORTTY_PACKAGED_EXE=$app/Contents/MacOS/portty" >> "$GITHUB_ENV"
+
+      - name: Packaged GUI smoke test
+        run: |
+          cat > /tmp/gui-smoke.script <<'EOF'
+          wait 1.5
+          screendump /tmp/portty-gui-smoke.png
+          wait 0.5
+          quit
+          EOF
+          "$PORTTY_PACKAGED_EXE" -v -g 80x24 -d "Hello macOS" -S /tmp/gui-smoke.script
+          test -s /tmp/portty-gui-smoke.png
+          file /tmp/portty-gui-smoke.png
+
+      - name: Upload GUI screenshot
+        uses: actions/upload-artifact@v7
+        with:
+          name: portty-release-gui-screenshot
+          path: /tmp/portty-gui-smoke.png
+          if-no-files-found: error
+          retention-days: 14
