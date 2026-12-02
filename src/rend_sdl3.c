@@ -2729,10 +2729,8 @@ void rend_sdl3_draw_terminal(RendererSdl3Data *data, TerminalBackend *term,
             rebuild = true;
             full_clear = true;
         } else if (data->grid_damage_pending) {
-            rb = data->gd_top < 0 ? 0 : data->gd_top;
-            re = data->gd_bottom + 1;
-            if (re > display_rows)
-                re = display_rows;
+            rend_grid_damage_rows(data->gd_top, data->gd_bottom, display_rows,
+                                  &rb, &re);
             rebuild = rb < re;
             full_clear = false;
             data->grid_damage_pending = false;

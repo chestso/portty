@@ -1255,6 +1255,28 @@ int rend_live_row_to_display_row(int scroll_offset, int live_row)
     return display_row;
 }
 
+// The cached grid layer is rebuilt by row, so a content-damage rect only needs
+// its visible span. The upper bound is inclusive and may be INT_MAX, the "to
+// the edge" sentinel a full-screen damage mark uses; clamp it instead of
+// adding one to it, or the wrap makes the whole rebuild look empty.
+void rend_grid_damage_rows(int top, int bottom, int display_rows,
+                           int *row_begin, int *row_end)
+{
+    if (display_rows < 0)
+        display_rows = 0;
+    int begin = top < 0 ? 0 : top;
+    if (begin > display_rows)
+        begin = display_rows;
+    int end = begin;
+    if (bottom >= begin) {
+        int last = bottom < display_rows ? bottom : display_rows - 1;
+        if (last >= begin)
+            end = last + 1;
+    }
+    *row_begin = begin;
+    *row_end = end;
+}
+
 void rend_clamp_pixel_to_viewport(int *px, int *py, int viewport_w, int viewport_h)
 {
     if (*px < 0)

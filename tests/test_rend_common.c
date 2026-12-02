@@ -7,6 +7,7 @@
 
 #include "test_helpers.h"
 #include "../src/rend_common.h"
+#include <limits.h>
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -54,6 +55,12 @@ static void test_linear_upload_lut_matches_rgba16f(void);
 
 /* Cursor shape geometry inside the cursor's cell box. */
 static void test_cursor_shape_rect(void);
+
+/* Grid-damage rect to cached-layer rebuild rows. The increment of the
+ * inclusive upper bound must not overflow: full-screen marks use INT_MAX. */
+static void test_grid_damage_rows_full_screen(void);
+static void test_grid_damage_rows_partial(void);
+static void test_grid_damage_rows_off_screen(void);
 
 /* Fallback route cache — the covering font and its glyph id are resolved
  * once per codepoint. */
@@ -226,6 +233,62 @@ static void test_clamp_pixel_to_viewport(void)
     rend_clamp_pixel_to_viewport(&x, &y, 100, 50);
     ASSERT_EQ(x, 50);
     ASSERT_EQ(y, 25);
+}
+
+static void test_grid_damage_rows_full_screen(void)
+{
+    // A full-screen mark unions INT_MAX into the rect. The rebuild range is
+    // derived from the inclusive bottom, so INT_MAX + 1 would wrap negative
+    // and make the whole rebuild look empty (the screen would stay stale).
+    int rb = -1, re = -1;
+    rend_grid_damage_rows(0, INT_MAX, 30, &rb, &re);
+    ASSERT_EQ(rb, 0);
+    ASSERT_EQ(re, 30);
+
+    // No visible rows at all still yields an empty range.
+    rend_grid_damage_rows(0, INT_MAX, 0, &rb, &re);
+    ASSERT_EQ(rb, 0);
+    ASSERT_EQ(re, 0);
+}
+
+static void test_grid_damage_rows_partial(void)
+{
+    int rb = -1, re = -1;
+
+    // Inclusive bounds become a half-open [begin, end) range.
+    rend_grid_damage_rows(1, 1, 30, &rb, &re);
+    ASSERT_EQ(rb, 1);
+    ASSERT_EQ(re, 2);
+
+    // The last visible row does not run past the display.
+    rend_grid_damage_rows(0, 29, 30, &rb, &re);
+    ASSERT_EQ(rb, 0);
+    ASSERT_EQ(re, 30);
+
+    // A rect that starts above the viewport (scrollback) is clipped.
+    rend_grid_damage_rows(-5, 2, 30, &rb, &re);
+    ASSERT_EQ(rb, 0);
+    ASSERT_EQ(re, 3);
+}
+
+static void test_grid_damage_rows_off_screen(void)
+{
+    int rb = -1, re = -1;
+
+    // Entirely below the viewport: nothing to re-render.
+    rend_grid_damage_rows(35, 40, 30, &rb, &re);
+    ASSERT_EQ(rb, 30);
+    ASSERT_EQ(re, 30);
+
+    // Straddling the bottom edge clips to the visible rows.
+    rend_grid_damage_rows(28, 40, 30, &rb, &re);
+    ASSERT_EQ(rb, 28);
+    ASSERT_EQ(re, 30);
+
+    // Entirely in scrollback (negative rows): nothing visible.
+    rend_grid_damage_rows(-5, -1, 30, &rb, &re);
+    ASSERT_EQ(rb, 0);
+    ASSERT_EQ(re, 0);
 }
 
 /* Helper: a letter 'A' trivially falls through the bold/italic cascade. */
@@ -1322,6 +1385,9 @@ int main(int argc, char *argv[])
     RUN_TEST(test_live_row_to_display_row_scrolled_out);
     RUN_TEST(test_scroll_clamp_after_scrollback_purge);
     RUN_TEST(test_clamp_pixel_to_viewport);
+    RUN_TEST(test_grid_damage_rows_full_screen);
+    RUN_TEST(test_grid_damage_rows_partial);
+    RUN_TEST(test_grid_damage_rows_off_screen);
     RUN_TEST(test_downscale_output_fits_cell_box);
     RUN_TEST(test_shrink_factors_small_box);
     RUN_TEST(test_shrink_factors_near_match);

@@ -99,6 +99,14 @@ int rend_display_row_to_unified(int scroll_offset, int display_row);
 // result against the display height in the caller.
 int rend_live_row_to_display_row(int scroll_offset, int live_row);
 
+// Map an accumulated grid-content damage rect (inclusive start/end rows) to
+// the half-open row range [*row_begin, *row_end) a cached-grid rebuild has to
+// re-render. Rows outside the viewport are dropped and the INT_MAX "to the
+// edge" bound a full-screen damage mark uses is clamped, not incremented: an
+// empty range (row_begin == row_end) means nothing visible was damaged.
+void rend_grid_damage_rows(int top, int bottom, int display_rows,
+                           int *row_begin, int *row_end);
+
 // Clamp a pixel coordinate into the viewport. Helper for selection drag.
 void rend_clamp_pixel_to_viewport(int *px, int *py, int viewport_w, int viewport_h);
 
