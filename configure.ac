@@ -153,7 +153,9 @@ AC_ARG_WITH([backend],
 
 AS_CASE([$portty_backend],
   [sdl3], [
-    PKG_CHECK_MODULES([SDL3], [sdl3])
+    dnl 3.4.0 for SDL_GetGPURendererDevice and SDL_GPURenderState, which the
+    dnl glyph-curve and Lottie sRGB8 decode shaders ride.
+    PKG_CHECK_MODULES([SDL3], [sdl3 >= 3.4.0])
     AC_DEFINE([PORTTY_BACKEND_SDL3], [1], [Use SDL3 backend])
   ],
   [AC_MSG_ERROR([Unknown backend: $portty_backend])])
@@ -197,7 +199,8 @@ fi
 PKG_CHECK_MODULES([FREETYPE], [freetype2])
 PKG_CHECK_MODULES([HARFBUZZ], [harfbuzz >= 2.0])
 PKG_CHECK_MODULES([LIBPNG], [libpng])
-PKG_CHECK_MODULES([COFFER], [coffer >= 0.20.0])
+dnl 0.21.0 splits image damage from grid damage (CfrCallbacks.image_damage).
+PKG_CHECK_MODULES([COFFER], [coffer >= 0.21.0])
 
 dnl Lottie vector rasterization belongs to the host. coffer supplies the
 dnl JSON, frame and placement; portty rasterizes it with ThorVG's CPU canvas.

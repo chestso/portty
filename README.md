@@ -633,8 +633,8 @@ When an application explicitly enables the kitty keyboard protocol (Disambiguate
 
 All platforms:
 
-- coffer (VT engine, consumed via `pkg-config coffer >= 0.20.0`; source at https://github.com/chestso/coffer)
-- SDL3
+- coffer (VT engine, consumed via `pkg-config coffer >= 0.21.0`; source at https://github.com/chestso/coffer)
+- SDL3 (>= 3.4.0)
 - freetype2 (>= 2.13 for COLR v1 APIs)
 - harfbuzz (>= 2.0)
 - libpng
