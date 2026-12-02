@@ -111,7 +111,7 @@ static void test_unavailable_stub(void)
         return;
     LottieRaster *raster = lottie_raster_create();
     ASSERT_NULL(raster);
-    lottie_raster_sync(raster, NULL, 0);
+    lottie_raster_sync(raster, NULL, 0, NULL);
     LottieFrame frame;
     ASSERT_FALSE(lottie_raster_get(raster, 1, &frame));
     lottie_raster_destroy(raster);
@@ -131,7 +131,7 @@ static void test_raster_seek_resize_and_delete(void)
     int count = 0;
     const CfrLottie *anims = terminal_get_lotties(t, &count);
     ASSERT_EQ(count, 1);
-    lottie_raster_sync(raster, anims, count);
+    lottie_raster_sync(raster, anims, count, NULL);
 
     LottieFrame frame;
     ASSERT_TRUE(lottie_raster_get(raster, anims[0].handle, &frame));
@@ -144,20 +144,20 @@ static void test_raster_seek_resize_and_delete(void)
 
     /* An unchanged revision is a cache hit. */
     const uint8_t *pixels = frame.rgba;
-    lottie_raster_sync(raster, anims, count);
+    lottie_raster_sync(raster, anims, count, NULL);
     ASSERT_TRUE(lottie_raster_get(raster, anims[0].handle, &frame));
     ASSERT_EQ(frame.rgba, pixels);
 
     apc(t, "{\"cmd\":\"seek\",\"id\":1,\"frame\":1}");
     anims = terminal_get_lotties(t, &count);
-    lottie_raster_sync(raster, anims, count);
+    lottie_raster_sync(raster, anims, count, NULL);
     ASSERT_TRUE(lottie_raster_get(raster, anims[0].handle, &frame));
     assert_pixel(&frame, 10, 10, 0, 255, 0, 255);
 
     apc(t, "{\"cmd\":\"place\",\"id\":1,"
            "\"placement\":{\"row\":0,\"col\":0,\"width\":40,\"height\":40}}");
     anims = terminal_get_lotties(t, &count);
-    lottie_raster_sync(raster, anims, count);
+    lottie_raster_sync(raster, anims, count, NULL);
     ASSERT_TRUE(lottie_raster_get(raster, anims[0].handle, &frame));
     ASSERT_EQ(frame.w, 40);
     ASSERT_EQ(frame.h, 40);
@@ -167,9 +167,110 @@ static void test_raster_seek_resize_and_delete(void)
     apc(t, "{\"cmd\":\"delete\",\"id\":1}");
     anims = terminal_get_lotties(t, &count);
     ASSERT_EQ(count, 0);
-    lottie_raster_sync(raster, anims, count);
+    lottie_raster_sync(raster, anims, count, NULL);
     ASSERT_FALSE(lottie_raster_get(raster, deleted_handle, &frame));
 
+    lottie_raster_destroy(raster);
+    terminal_destroy(t);
+    free(t);
+}
+
+typedef struct
+{
+    uint8_t *buf;
+    int begins;
+    int ends;
+    int ok_count;
+    uint64_t last_handle;
+    uint32_t last_rev;
+    const uint8_t *last_pixels;
+} TestSink;
+
+static void test_sink_begin(void *user, LottieRasterTarget *target)
+{
+    TestSink *s = user;
+    s->begins++;
+    s->last_handle = target->handle;
+    s->last_rev = target->raster_rev;
+    target->pixels = s->buf;
+}
+
+static void test_sink_end(void *user, const LottieRasterTarget *target,
+                          bool ok)
+{
+    TestSink *s = user;
+    s->ends++;
+    if (ok)
+        s->ok_count++;
+    s->last_pixels = target->pixels;
+}
+
+/* A sink buffer receives the frame, is reported back exactly once, and is
+ * returned by lottie_raster_get(); a cache hit calls neither callback; a NULL
+ * sink falls back to the instance's own buffer. */
+static void test_sink_buffer(void)
+{
+    if (!lottie_raster_available())
+        return;
+
+    TerminalBackend *t = make_term();
+    ASSERT_NOT_NULL(t);
+    LottieRaster *raster = lottie_raster_create();
+    ASSERT_NOT_NULL(raster);
+    load_color_animation(t, 100);
+
+    int count = 0;
+    const CfrLottie *anims = terminal_get_lotties(t, &count);
+    ASSERT_EQ(count, 1);
+
+    uint8_t *buf = calloc(20u * 20u, 4);
+    ASSERT_NOT_NULL(buf);
+    TestSink state = { .buf = buf };
+    const LottieRasterSink sink = { test_sink_begin, test_sink_end, &state };
+
+    lottie_raster_sync(raster, anims, count, &sink);
+    ASSERT_EQ(state.begins, 1);
+    ASSERT_EQ(state.ends, 1);
+    ASSERT_EQ(state.ok_count, 1);
+    ASSERT_EQ(state.last_handle, anims[0].handle);
+    ASSERT_EQ(state.last_rev, anims[0].raster_rev);
+    ASSERT_TRUE(state.last_pixels == buf);
+
+    LottieFrame frame;
+    ASSERT_TRUE(lottie_raster_get(raster, anims[0].handle, &frame));
+    ASSERT_TRUE(frame.rgba == buf);
+    ASSERT_EQ(frame.w, 20);
+    ASSERT_EQ(frame.h, 20);
+    assert_pixel(&frame, 0, 0, 255, 0, 0, 255);
+    assert_pixel(&frame, 19, 19, 255, 0, 0, 255);
+
+    /* Unchanged revision: no new begin/end, the buffer still holds the frame. */
+    lottie_raster_sync(raster, anims, count, &sink);
+    ASSERT_EQ(state.begins, 1);
+    ASSERT_EQ(state.ends, 1);
+    ASSERT_TRUE(lottie_raster_get(raster, anims[0].handle, &frame));
+    ASSERT_TRUE(frame.rgba == buf);
+
+    /* A seek redraws into the lent buffer. */
+    apc(t, "{\"cmd\":\"seek\",\"id\":1,\"frame\":1}");
+    anims = terminal_get_lotties(t, &count);
+    lottie_raster_sync(raster, anims, count, &sink);
+    ASSERT_EQ(state.begins, 2);
+    ASSERT_EQ(state.ends, 2);
+    ASSERT_EQ(state.ok_count, 2);
+    ASSERT_TRUE(lottie_raster_get(raster, anims[0].handle, &frame));
+    assert_pixel(&frame, 10, 10, 0, 255, 0, 255);
+
+    /* No sink: the next redraw uses the instance's own buffer. */
+    apc(t, "{\"cmd\":\"seek\",\"id\":1,\"frame\":0}");
+    anims = terminal_get_lotties(t, &count);
+    lottie_raster_sync(raster, anims, count, NULL);
+    ASSERT_EQ(state.begins, 2);
+    ASSERT_TRUE(lottie_raster_get(raster, anims[0].handle, &frame));
+    ASSERT_TRUE(frame.rgba != buf);
+    assert_pixel(&frame, 10, 10, 255, 0, 0, 255);
+
+    free(buf);
     lottie_raster_destroy(raster);
     terminal_destroy(t);
     free(t);
@@ -187,7 +288,7 @@ static void test_straight_alpha_output(void)
 
     int count = 0;
     const CfrLottie *anims = terminal_get_lotties(t, &count);
-    lottie_raster_sync(raster, anims, count);
+    lottie_raster_sync(raster, anims, count, NULL);
     LottieFrame frame;
     ASSERT_TRUE(lottie_raster_get(raster, anims[0].handle, &frame));
     assert_pixel(&frame, 10, 10, 255, 0, 0, 127);
@@ -213,7 +314,7 @@ static void test_invalid_definition_has_no_frame(void)
         .px_w = 20,
         .px_h = 20,
     };
-    lottie_raster_sync(raster, &anim, 1);
+    lottie_raster_sync(raster, &anim, 1, NULL);
     LottieFrame frame;
     ASSERT_FALSE(lottie_raster_get(raster, 77, &frame));
     lottie_raster_destroy(raster);
@@ -225,6 +326,7 @@ int main(int argc, char *argv[])
     printf("test_lottie_raster\n");
     RUN_TEST(test_unavailable_stub);
     RUN_TEST(test_raster_seek_resize_and_delete);
+    RUN_TEST(test_sink_buffer);
     RUN_TEST(test_straight_alpha_output);
     RUN_TEST(test_invalid_definition_has_no_frame);
     TEST_SUMMARY();

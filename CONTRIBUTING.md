@@ -147,7 +147,7 @@ cd build && make check
 | `test_osc1337`            | iTerm2 inline image end-to-end through the portty bridge                                            |
 | `test_lottie`             | Lottie animation end-to-end through host bridge (APC load/pause/play/seek/delete/place/tick/clear)  |
 | `test_lottie_cache`       | Lottie cache logic (pure C, no GPU dependency)                                                      |
-| `test_lottie_raster`      | ThorVG CPU rasterization: frames, seek, resize, invalid JSON, teardown                              |
+| `test_lottie_raster`      | ThorVG CPU rasterization: frames, sink buffers, seek, resize, invalid JSON, teardown                |
 | `test_dump`               | Terminal state dump (JSON) serializer                                                               |
 | `test_conf`               | Config parser: fonts, geometry, hinting, booleans                                                   |
 | `test_diag`               | Diagnostics report generation                                                                       |

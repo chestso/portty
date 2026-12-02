@@ -10,6 +10,7 @@
 #endif
 
 #include "rend_sdl3.h"
+
 #include "common.h"
 #include "font.h"
 #include "font_ft.h"
@@ -403,6 +404,7 @@ bool rend_sdl3_init(RendererSdl3Data *data, SDL_Window *window_handle,
     memset(&data->panels, 0, sizeof(data->panels));
     memset(data->panel_renders, 0, sizeof(data->panel_renders));
     data->lottie_raster = NULL;
+    data->lottie_defer = true;
     data->lottie_staging = NULL;
     data->lottie_staging_cap = 0;
     data->linear_target = NULL;
@@ -430,6 +432,13 @@ bool rend_sdl3_init(RendererSdl3Data *data, SDL_Window *window_handle,
     if (data->gpu_name[0])
         vlog("GPU '%s' driver '%s'%s\n", data->gpu_name, data->gpu_driver,
              data->gpu_driver_libre == GPU_DRIVER_LIBRE_YES ? " (open source)" : "");
+
+    // Host staging for texture uploads: a frame re-uploaded every tick (a
+    // playing Lottie) is written straight into memory the GPU reads from, so
+    // the upload costs no CPU copy. See rend_sdl3_upload.h.
+    rend_gpu_upload_init(&data->upload, data->renderer);
+    vlog("Texture upload staging: %s\n",
+         rend_gpu_upload_available(&data->upload) ? "GPU" : "SDL");
 
     // GPU glyph-coverage shader. Only attempt on the linear-light backends
     // (gpu/vulkan) — the shader rides on the same float target. rend_shader_create
@@ -486,6 +495,8 @@ void rend_sdl3_destroy(RendererSdl3Data *data)
 {
     if (!data)
         return;
+
+    rend_gpu_upload_quit(&data->upload);
 
     // Destroy sixel texture cache
     image_cache_clear(data);
@@ -1791,12 +1802,12 @@ static void lottie_cache_reconcile(RendererSdl3Data *data,
 // Only UPLOAD_LINEAR16F needs the conversion: the 8-bit modes hand the raster
 // straight to SDL, and the decode shader reads the sRGB levels at draw time.
 static const uint8_t *lottie_upload_pixels(RendererSdl3Data *data,
-                                           const LottieFrame *frame,
+                                           const uint8_t *rgba, int w, int h,
                                            UploadFormat format)
 {
     if (format != UPLOAD_LINEAR16F)
-        return frame->rgba;
-    size_t need = (size_t)frame->w * (size_t)frame->h * 8u;
+        return rgba;
+    size_t need = (size_t)w * (size_t)h * 8u;
     if (data->lottie_staging_cap < need) {
         uint8_t *staging = realloc(data->lottie_staging, need);
         if (!staging)
@@ -1804,8 +1815,7 @@ static const uint8_t *lottie_upload_pixels(RendererSdl3Data *data,
         data->lottie_staging = staging;
         data->lottie_staging_cap = need;
     }
-    rend_linearize_rgba16f(frame->rgba, data->lottie_staging, frame->w,
-                           frame->h);
+    rend_linearize_rgba16f(rgba, data->lottie_staging, w, h);
     return data->lottie_staging;
 }
 
@@ -1820,43 +1830,43 @@ static UploadFormat lottie_upload_mode(const RendererSdl3Data *data)
     return data->lottie_decode ? UPLOAD_SRGB8_DECODE : UPLOAD_LINEAR16F;
 }
 
-static SDL_Texture *lottie_get_texture(RendererSdl3Data *data,
-                                       const LottieFrame *frame)
+static LottieCacheEntry *lottie_cache_find(RendererSdl3Data *data,
+                                           uint64_t handle)
 {
-    int slot = -1;
     for (int i = 0; i < data->lottie_cache_count; i++) {
-        if (data->lottie_cache[i].handle == frame->handle) {
-            slot = i;
-            break;
-        }
+        if (data->lottie_cache[i].handle == handle)
+            return &data->lottie_cache[i];
     }
-    if (slot < 0) {
-        if (data->lottie_cache_count >= LOTTIE_CACHE_MAX)
-            return NULL;
-        slot = data->lottie_cache_count++;
-        memset(&data->lottie_cache[slot], 0, sizeof(data->lottie_cache[slot]));
-        data->lottie_cache[slot].handle = frame->handle;
-    }
+    return NULL;
+}
 
-    LottieCacheEntry *entry = &data->lottie_cache[slot];
-    UploadFormat format = lottie_upload_mode(data);
-    if (entry->texture &&
-        entry->upload == format &&
-        entry->raster_rev == frame->raster_rev &&
-        entry->w == frame->w && entry->h == frame->h)
-        return entry->texture;
-
-    const uint8_t *pixels = lottie_upload_pixels(data, frame, format);
-    if (!pixels)
+static LottieCacheEntry *lottie_cache_entry(RendererSdl3Data *data,
+                                            uint64_t handle)
+{
+    LottieCacheEntry *entry = lottie_cache_find(data, handle);
+    if (entry)
+        return entry;
+    if (data->lottie_cache_count >= LOTTIE_CACHE_MAX)
         return NULL;
+    entry = &data->lottie_cache[data->lottie_cache_count++];
+    memset(entry, 0, sizeof(*entry));
+    entry->handle = handle;
+    return entry;
+}
 
-    if (entry->texture && (entry->w != frame->w || entry->h != frame->h ||
+// The texture for a frame of `format`, created or re-created when the raster
+// size or the upload format changed.
+static SDL_Texture *lottie_texture_for(RendererSdl3Data *data,
+                                       LottieCacheEntry *entry, int w, int h,
+                                       UploadFormat format)
+{
+    if (entry->texture && (entry->w != w || entry->h != h ||
                            entry->upload != format)) {
         SDL_DestroyTexture(entry->texture);
         entry->texture = NULL;
     }
     if (!entry->texture) {
-        entry->texture = upload_texture_create(data, frame->w, frame->h, format);
+        entry->texture = upload_texture_create(data, w, h, format);
         if (!entry->texture)
             return NULL;
         SDL_SetTextureBlendMode(entry->texture, SDL_BLENDMODE_BLEND);
@@ -1865,26 +1875,108 @@ static SDL_Texture *lottie_get_texture(RendererSdl3Data *data,
          * sRGB-encoded texels before the decode table sees them. */
         if (format == UPLOAD_SRGB8_DECODE)
             SDL_SetTextureScaleMode(entry->texture, SDL_SCALEMODE_NEAREST);
+        entry->ready = false;
     }
-    if (!SDL_UpdateTexture(entry->texture, NULL, pixels,
-                           frame->w * (int)upload_bpp(format))) {
-        SDL_DestroyTexture(entry->texture);
-        entry->texture = NULL;
-        return NULL;
-    }
-    entry->raster_rev = frame->raster_rev;
-    entry->w = frame->w;
-    entry->h = frame->h;
+    entry->w = w;
+    entry->h = h;
     entry->upload = format;
     return entry->texture;
 }
 
+// The sink that owns Lottie uploads: the rasterizer draws into the texture's
+// staging memory when the GPU can stage it, and the copy is queued for after
+// the frame is presented (see rend_gpu_upload_commit). The frame a draw samples
+// is therefore the one uploaded a tick earlier.
+static void lottie_sink_begin(void *user, LottieRasterTarget *target)
+{
+    RendererSdl3Data *data = user;
+    if (target->w <= 0 || target->h <= 0)
+        return;
+    LottieCacheEntry *entry = lottie_cache_entry(data, target->handle);
+    if (!entry)
+        return;
+    UploadFormat format = lottie_upload_mode(data);
+    if (!lottie_texture_for(data, entry, target->w, target->h, format))
+        return;
+
+    if (format == UPLOAD_SRGB8_DECODE) {
+        size_t bytes = (size_t)target->w * (size_t)target->h * 4u;
+        target->pixels = rend_gpu_upload_begin(&data->upload, bytes);
+    }
+}
+
+static void lottie_sink_end(void *user, const LottieRasterTarget *target,
+                            bool ok)
+{
+    RendererSdl3Data *data = user;
+    LottieCacheEntry *entry = lottie_cache_find(data, target->handle);
+
+    if (data->upload.mapping) {
+        /* The rasterizer drew straight into the staging mapping. Tail-frame
+         * uploads are parked until the present so the copy never sits between
+         * two frames; the first upload of a texture is submitted now because
+         * the frame about to be drawn has no earlier pixels to show. */
+        bool defer = data->lottie_defer && entry && entry->ready;
+        if (!ok || !entry || !entry->texture ||
+            target->pixels != data->upload.mapping) {
+            rend_gpu_upload_abort(&data->upload);
+            return;
+        }
+        if (!rend_gpu_upload_commit(&data->upload, entry->texture,
+                                    target->w, target->h, defer)) {
+            /* Never sample a texture whose pixels are undefined: rebuild it
+             * on the next tick. */
+            SDL_DestroyTexture(entry->texture);
+            entry->texture = NULL;
+            entry->ready = false;
+            return;
+        }
+        entry->ready = true;
+        entry->raster_rev = target->raster_rev;
+        return;
+    }
+
+    if (!ok || !entry || !entry->texture || !target->pixels)
+        return;
+    const uint8_t *pixels = lottie_upload_pixels(
+        data, target->pixels, target->w, target->h, entry->upload);
+    if (!pixels)
+        return;
+    if (!SDL_UpdateTexture(entry->texture, NULL, pixels,
+                           target->w * (int)upload_bpp(entry->upload)))
+        return;
+    entry->ready = true;
+    entry->raster_rev = target->raster_rev;
+}
+
 static void lottie_prepare(RendererSdl3Data *data, TerminalBackend *term)
 {
+    // A frame that never reached a present (offscreen render, teardown) still
+    // has to land before its texture can be replaced or destroyed.
+    (void)rend_gpu_upload_flush(&data->upload);
     int count = 0;
     const CfrLottie *anims = terminal_get_lotties(term, &count);
-    lottie_raster_sync(data->lottie_raster, anims, count);
+    LottieRasterSink sink = {
+        .begin = lottie_sink_begin,
+        .end = lottie_sink_end,
+        .user = data,
+    };
+    lottie_raster_sync(data->lottie_raster, anims, count, &sink);
     lottie_cache_reconcile(data, anims, count);
+}
+
+// The texture holding `frame`. Uploads happen in lottie_prepare() through the
+// sink, so this is a cache lookup that also rejects a frame the upload path
+// could not take.
+static SDL_Texture *lottie_get_texture(RendererSdl3Data *data,
+                                       const LottieFrame *frame)
+{
+    LottieCacheEntry *entry = lottie_cache_find(data, frame->handle);
+    if (!entry || !entry->texture || !entry->ready ||
+        entry->raster_rev != frame->raster_rev ||
+        entry->w != frame->w || entry->h != frame->h)
+        return NULL;
+    return entry->texture;
 }
 
 static void render_lottie_layer(RendererSdl3Data *data, TerminalBackend *term,
@@ -2821,6 +2913,7 @@ void rend_sdl3_present(RendererSdl3Data *data)
         return;
 
     SDL_RenderPresent(data->renderer);
+    (void)rend_gpu_upload_flush(&data->upload);
 }
 
 void rend_sdl3_log_stats(RendererSdl3Data *data)
@@ -3086,8 +3179,13 @@ SDL_Surface *rend_sdl3_render_offscreen(RendererSdl3Data *data, TerminalBackend 
     // Draw the scene gamma-correct (linear-light) into `target`
     // so the capture matches on-screen output, including sixel images.
     // Panels are window chrome and are not part of an offscreen render.
+    // The surface is read back right after the pass, so Lottie uploads land
+    // now instead of being parked until a present that never comes.
     SDL_Color bg = { data->colors.bg_r, data->colors.bg_g, data->colors.bg_b, data->colors.bg_a };
+    bool defer = data->lottie_defer;
+    data->lottie_defer = false;
     render_scene(data, term, term_rows, term_cols, false, true, scroll_offset, false, bg, NULL, NULL);
+    data->lottie_defer = defer;
 
     data->width = saved_w;
     data->height = saved_h;

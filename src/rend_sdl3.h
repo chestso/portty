@@ -17,6 +17,7 @@
 #include "rend_common.h"
 #include "rend_sdl3_atlas.h"
 #include "rend_sdl3_shader.h"
+#include "rend_sdl3_upload.h"
 #include "term.h"
 #include <SDL3/SDL.h>
 #include <stdbool.h>
@@ -77,6 +78,7 @@ typedef struct LottieCacheEntry
     uint32_t raster_rev;
     int w, h;
     UploadFormat upload; /* how texture's pixels are stored */
+    bool ready;          /* texture holds the frame `raster_rev` names */
 } LottieCacheEntry;
 
 typedef struct RendererSdl3Data
@@ -167,6 +169,12 @@ typedef struct RendererSdl3Data
     LottieRaster *lottie_raster;
     uint8_t *lottie_staging;
     size_t lottie_staging_cap;
+
+    /* Persistent host staging for texture uploads (see rend_sdl3_upload.h). */
+    RendGpuUpload upload;
+    /* Lottie frames park their GPU copy until the frame is presented. False
+     * for an offscreen readback, where the draw must sample the new frame. */
+    bool lottie_defer;
 
     TermColors colors;
 } RendererSdl3Data;

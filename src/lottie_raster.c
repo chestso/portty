@@ -49,11 +49,12 @@ void lottie_raster_destroy(LottieRaster *raster)
 }
 
 void lottie_raster_sync(LottieRaster *raster, const CfrLottie *anims,
-                        int count)
+                        int count, const LottieRasterSink *sink)
 {
     (void)raster;
     (void)anims;
     (void)count;
+    (void)sink;
 }
 
 bool lottie_raster_get(LottieRaster *raster, uint64_t handle,
@@ -84,6 +85,7 @@ typedef struct LottieInstance
     int valid;
     uint8_t *rgba;
     size_t cap;
+    uint8_t *target; /* buffer the canvas is currently bound to */
     Tvg_Animation anim;
     Tvg_Canvas canvas;
 } LottieInstance;
@@ -101,6 +103,7 @@ static void instance_drop_scene(LottieInstance *inst)
     inst->canvas = NULL;
     inst->ever_drawn = 0;
     inst->valid = 0;
+    inst->target = NULL;
 }
 
 static void instance_release(LottieRaster *raster, LottieInstance *inst)
@@ -123,43 +126,47 @@ static int instance_find(const LottieRaster *raster, uint64_t handle)
     return -1;
 }
 
-static int instance_reserve(LottieRaster *raster, LottieInstance *inst,
-                            int w, int h)
+// Whether a w x h raster is one this module will allocate a buffer for.
+static int instance_limits_ok(int w, int h)
 {
     if (w <= 0 || h <= 0 || (size_t)w > SIZE_MAX / 4u ||
         (size_t)h > SIZE_MAX / ((size_t)w * 4u))
         return 0;
-    size_t need = (size_t)w * (size_t)h * 4u;
-    if (need > LOTTIE_RASTER_MAX_BYTES)
-        return 0;
+    return (size_t)w * (size_t)h * 4u <= LOTTIE_RASTER_MAX_BYTES;
+}
 
+// The instance's own pixel buffer, grown to the current raster size. Only
+// reached when the host has no sink buffer to lend.
+static uint8_t *instance_own_buffer(LottieRaster *raster, LottieInstance *inst)
+{
+    size_t need = (size_t)inst->w * (size_t)inst->h * 4u;
     if (inst->cap < need) {
         size_t retained = inst->cap;
         if (LOTTIE_RASTER_MAX_BYTES - raster->live_bytes + retained < need)
-            return 0;
+            return NULL;
         uint8_t *pixels = realloc(inst->rgba, need);
         if (!pixels)
-            return 0;
+            return NULL;
         inst->rgba = pixels;
         raster->live_bytes -= retained;
         inst->cap = need;
         raster->live_bytes += need;
+        inst->target = NULL;
     }
-    inst->w = w;
-    inst->h = h;
-    return 1;
+    return inst->rgba;
 }
 
-static int instance_load(LottieRaster *raster, LottieInstance *inst,
-                         const CfrLottie *anim)
+static int instance_load(LottieInstance *inst, const CfrLottie *anim)
 {
     instance_drop_scene(inst);
     inst->valid = 0;
     if (!anim->json || anim->json_len == 0 ||
         anim->json_len > UINT32_MAX)
         return 0;
-    if (!instance_reserve(raster, inst, anim->px_w, anim->px_h))
+    if (!instance_limits_ok(anim->px_w, anim->px_h))
         return 0;
+    inst->w = anim->px_w;
+    inst->h = anim->px_h;
 
     inst->anim = tvg_animation_new();
     if (!inst->anim)
@@ -178,11 +185,6 @@ static int instance_load(LottieRaster *raster, LottieInstance *inst,
     inst->canvas = tvg_swcanvas_create(TVG_ENGINE_OPTION_DEFAULT);
     if (!inst->canvas)
         goto fail;
-    if (tvg_swcanvas_set_target(inst->canvas, (uint32_t *)inst->rgba,
-                                (uint32_t)inst->w, (uint32_t)inst->w,
-                                (uint32_t)inst->h,
-                                TVG_COLORSPACE_ABGR8888S) != TVG_RESULT_SUCCESS)
-        goto fail;
     if (tvg_canvas_add(inst->canvas, picture) != TVG_RESULT_SUCCESS)
         goto fail;
     return 1;
@@ -194,7 +196,7 @@ fail:
 
 static int instance_resize(LottieInstance *inst, const CfrLottie *anim)
 {
-    if (!inst->anim || !inst->canvas)
+    if (!inst->anim)
         return 0;
     Tvg_Paint picture = tvg_animation_get_picture(inst->anim);
     if (!picture)
@@ -202,16 +204,26 @@ static int instance_resize(LottieInstance *inst, const CfrLottie *anim)
     if (tvg_picture_set_size(picture, (float)anim->px_w,
                              (float)anim->px_h) != TVG_RESULT_SUCCESS)
         return 0;
-    return tvg_swcanvas_set_target(inst->canvas, (uint32_t *)inst->rgba,
-                                   (uint32_t)inst->w, (uint32_t)inst->w,
-                                   (uint32_t)inst->h,
-                                   TVG_COLORSPACE_ABGR8888S) == TVG_RESULT_SUCCESS;
+    /* The next draw binds the (possibly reallocated) target afresh. */
+    inst->target = NULL;
+    return 1;
 }
 
-static int instance_draw(LottieInstance *inst, int frame, int frame_count)
+static int instance_draw(LottieInstance *inst, uint8_t *target, int frame,
+                         int frame_count)
 {
-    if (!inst->anim || !inst->canvas || !inst->rgba)
+    if (!inst->anim || !inst->canvas || !target)
         return 0;
+
+    if (inst->target != target) {
+        if (tvg_swcanvas_set_target(inst->canvas, (uint32_t *)target,
+                                    (uint32_t)inst->w, (uint32_t)inst->w,
+                                    (uint32_t)inst->h,
+                                    TVG_COLORSPACE_ABGR8888S) !=
+            TVG_RESULT_SUCCESS)
+            return 0;
+        inst->target = target;
+    }
 
     Tvg_Result sr = tvg_animation_set_frame(inst->anim, (float)frame);
     if (sr != TVG_RESULT_SUCCESS && sr != TVG_RESULT_INSUFFICIENT_CONDITION)
@@ -263,7 +275,7 @@ void lottie_raster_destroy(LottieRaster *raster)
 }
 
 void lottie_raster_sync(LottieRaster *raster, const CfrLottie *anims,
-                        int count)
+                        int count, const LottieRasterSink *sink)
 {
     if (!raster)
         return;
@@ -308,11 +320,18 @@ void lottie_raster_sync(LottieRaster *raster, const CfrLottie *anims,
             inst->definition_rev != anim->definition_rev) {
             inst->definition_rev = anim->definition_rev;
             inst->definition_seen = 1;
-            inst->valid = instance_load(raster, inst, anim);
+            inst->valid = instance_load(inst, anim);
             needs_draw = 1;
         } else if (inst->w != anim->px_w || inst->h != anim->px_h) {
-            if (!instance_reserve(raster, inst, anim->px_w, anim->px_h) ||
-                !instance_resize(inst, anim)) {
+            if (!instance_limits_ok(anim->px_w, anim->px_h)) {
+                inst->valid = 0;
+                inst->raster_rev = anim->raster_rev;
+                inst->raster_seen = 1;
+                continue;
+            }
+            inst->w = anim->px_w;
+            inst->h = anim->px_h;
+            if (!instance_resize(inst, anim)) {
                 inst->valid = 0;
                 inst->raster_rev = anim->raster_rev;
                 inst->raster_seen = 1;
@@ -329,9 +348,33 @@ void lottie_raster_sync(LottieRaster *raster, const CfrLottie *anims,
         inst->raster_seen = 1;
         inst->frame = anim->current_frame;
         inst->frame_count = anim->frame_count;
-        if (inst->anim && inst->canvas)
-            inst->valid = instance_draw(inst, anim->current_frame,
-                                        anim->frame_count);
+
+        /* Ask the host where this frame should land. A sink buffer (GPU
+         * staging memory, for instance) spares the instance its own
+         * allocation and lets the host upload without copying the pixels. */
+        int drawn = 0;
+        if (inst->anim && inst->canvas) {
+            LottieRasterTarget target;
+            memset(&target, 0, sizeof(target));
+            target.handle = inst->handle;
+            target.raster_rev = anim->raster_rev;
+            target.w = inst->w;
+            target.h = inst->h;
+            if (sink && sink->begin)
+                sink->begin(sink->user, &target);
+
+            uint8_t *buf = target.pixels;
+            if (!buf)
+                buf = instance_own_buffer(raster, inst);
+            drawn = buf && instance_draw(inst, buf, anim->current_frame,
+                                         anim->frame_count);
+
+            if (sink && sink->end) {
+                target.pixels = buf;
+                sink->end(sink->user, &target, drawn != 0);
+            }
+        }
+        inst->valid = drawn;
     }
 }
 
@@ -344,13 +387,13 @@ bool lottie_raster_get(LottieRaster *raster, uint64_t handle,
     if (idx < 0)
         return false;
     LottieInstance *inst = &raster->instances[idx];
-    if (!inst->valid || !inst->rgba)
+    if (!inst->valid || !inst->target)
         return false;
     out->handle = inst->handle;
     out->raster_rev = inst->raster_rev;
     out->w = inst->w;
     out->h = inst->h;
-    out->rgba = inst->rgba;
+    out->rgba = inst->target;
     return true;
 }
 

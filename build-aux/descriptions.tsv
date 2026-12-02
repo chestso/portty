@@ -44,6 +44,7 @@ src/rend_common.c	GPU-agnostic renderer helpers: emoji routing and style cascade
 src/rend_sdl3.c	SDL3 GPU renderer main pipeline
 src/rend_sdl3_atlas.c	Texture atlas: shelf packing, hashing, and LRU eviction
 src/rend_sdl3_shader.c	SDL_GPU fragment-shader plumbing (glyph curve, sRGB8 decode)
+src/rend_sdl3_upload.c	SDL_GPU texture upload staging for re-uploaded frames
 src/term.c	Terminal abstraction: wrappers, selection, and shared logic
 src/term_cfr.c	Coffer-backed VT terminal bridge (TerminalBackend)
 src/timer.c	Event-driven timer manager

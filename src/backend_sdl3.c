@@ -2447,6 +2447,8 @@ static bool sdl3_script_present_held(void *user_data)
     if (!d || !rend_sdl3_present_held(&d->rend))
         return false;
     SDL_RenderPresent(d->sdl_renderer);
+    if (rend_gpu_upload_flush(&d->rend.upload) && d->term)
+        terminal_mark_scene_dirty(d->term);
     return true;
 }
 
@@ -2635,6 +2637,7 @@ static void sdl3_render_paced(Sdl3BackendData *d, TerminalBackend *term)
 
     Uint64 before_ns = SDL_GetTicksNS();
     SDL_RenderPresent(d->sdl_renderer);
+    bool uploaded = rend_gpu_upload_flush(&rend->upload);
     Uint64 after_ns = SDL_GetTicksNS();
     d->last_present_ns = after_ns;
     pacer_cost(&d->pacer, before_ns - start_ns);
@@ -2643,6 +2646,10 @@ static void sdl3_render_paced(Sdl3BackendData *d, TerminalBackend *term)
         sdl3_pace_trace(d, term, before_ns, after_ns, held);
     if (!held)
         terminal_clear_redraw(term);
+    // The upload lands after this frame was drawn: draw one more so the
+    // pixels just submitted reach the screen.
+    if (uploaded)
+        terminal_mark_scene_dirty(term);
 }
 
 // Act on a timer that fired (the main thread, from EVENT_TIMER_FIRE).
@@ -3266,11 +3273,16 @@ static int sdl3_run(PorttyBackend *self)
                 rend_sdl3_draw_terminal(rend, term, cursor_vis);
                 Uint64 present_start_ns = SDL_GetTicksNS();
                 SDL_RenderPresent(d->sdl_renderer);
+                bool uploaded = rend_gpu_upload_flush(&rend->upload);
                 d->last_present_ns = SDL_GetTicksNS();
                 if (pace_trace_active())
                     sdl3_pace_trace(d, term, present_start_ns, d->last_present_ns,
                                     false);
                 terminal_clear_redraw(term);
+                // The upload lands after this frame was drawn: draw one more
+                // so the pixels just submitted reach the screen.
+                if (uploaded)
+                    terminal_mark_scene_dirty(term);
             }
         }
 

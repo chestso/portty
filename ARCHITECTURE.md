@@ -112,6 +112,15 @@ included — so both uploads composite identically; the 16-bit upload remains th
 fallback where SPIR-V is unavailable (D3D12/Metal) or the renderer output is
 linear (SDL would decode the texels itself).
 
+On the 8-bit path the rasterizer draws straight into a persistent transfer
+buffer the GPU copies from (`rend_sdl3_upload.c`), so a tick costs no CPU copy:
+SDL_UpdateTexture would stage through a transfer buffer it allocates and frees
+on every call. The copy is recorded but submitted only after the frame is
+presented, which keeps it out of the interval between two frames; the frame
+that already went out is redrawn once so the new pixels reach the screen. An
+offscreen readback (`renderdump`, frame recording) submits the copy immediately
+instead, because no present follows to deliver it.
+
 **`TerminalBackend`** is the coffer binding (`term_cfr.c`): a DEC ANSI parser
 (Williams state machine), a page-based grid, a scrollback page ring, reflow and
 charsets, all inside coffer. `EmbeddedTerm` (`embedded_term.c`) is a second,
@@ -676,7 +685,7 @@ on purpose:
 | `portty_pace_trace.c`    | `test_pace_trace`                  | trace format and file round trip                   |
 | `scripts/pace-report.sh` | `test-pace-report.sh`              | the hold histogram on hand-built traces            |
 | Lottie bridge            | `test_lottie`, `test_lottie_cache` | APC to placements; sampling by presentation time   |
-| `lottie_raster.c`        | `test_lottie_raster`               | CPU frames, seek, resize, invalid JSON, teardown   |
+| `lottie_raster.c`        | `test_lottie_raster`               | CPU frames, sink buffers, seek, resize, teardown   |
 | Lottie scene             | `test-lottie-render.sh`            | exact raster extent and color, display migration   |
 | script parser            | `test_debug_script`                | extension commands against a fake host             |
 
