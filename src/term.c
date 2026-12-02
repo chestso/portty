@@ -168,6 +168,13 @@ void terminal_mark_dirty(TerminalBackend *term)
     term->mark_dirty(term);
 }
 
+void terminal_mark_scene_dirty(TerminalBackend *term)
+{
+    if (!term || !term->mark_scene_dirty)
+        return;
+    term->mark_scene_dirty(term);
+}
+
 bool terminal_get_damage_rect(TerminalBackend *term, TerminalDamageRect *rect)
 {
     if (!term || !term->get_damage_rect || !rect)

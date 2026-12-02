@@ -126,6 +126,20 @@ typedef struct RendererSdl3Data
     bool scene_valid;
     int scene_w, scene_h;
 
+    /* Cached text-grid layer: the cell backgrounds, glyphs, underlines,
+     * strikethroughs, cursor and selection composited into a transparent
+     * linear texture, independent of the animated image layers. Grid-content
+     * damage (rend_sdl3_damage_grid) re-renders only the damaged rows; a
+     * grid-affecting UI change (rend_sdl3_invalidate_grid) marks the whole
+     * layer. Image/animation damage touches neither, so an animation tick
+     * re-blits the layer instead of re-walking every cell. Grow-only and
+     * reused like linear_target; NULL on the legacy sRGB fallback. */
+    SDL_Texture *grid_target;
+    int grid_w, grid_h;
+    bool grid_valid;          /* grid_target holds a complete grid image */
+    bool grid_damage_pending; /* gd_* rect must be re-rendered into it */
+    int gd_top, gd_left, gd_bottom, gd_right;
+
     RendShaderState *glyph_shader;
 
     PanelManager panels;
@@ -159,6 +173,15 @@ void rend_sdl3_present(RendererSdl3Data *data);
  * Returns false when nothing valid is cached (anything changed since, or no
  * linear target); the caller then runs a full draw. */
 bool rend_sdl3_present_held(RendererSdl3Data *data);
+/* Mark the whole cached text-grid layer for rebuild (resize, scale, font
+ * reload, scroll, overlay, cursor blink, selection). The next draw re-renders
+ * every row. Image/animation changes do NOT call this. */
+void rend_sdl3_invalidate_grid(RendererSdl3Data *data);
+/* Union a grid-content damage rect (visible screen rows/cols) into the cached
+ * grid layer; the next draw re-renders only those rows. INT_MAX bounds mean
+ * "to the edge". Called from the terminal's content damage each frame. */
+void rend_sdl3_damage_grid(RendererSdl3Data *data, int top, int left,
+                           int bottom, int right);
 void rend_sdl3_resize(RendererSdl3Data *data, int width, int height);
 void rend_sdl3_log_stats(RendererSdl3Data *data);
 bool rend_sdl3_get_cell_size(RendererSdl3Data *data, int *cell_width, int *cell_height);

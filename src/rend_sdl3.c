@@ -400,6 +400,11 @@ bool rend_sdl3_init(RendererSdl3Data *data, SDL_Window *window_handle,
     data->linear_target = NULL;
     data->linear_w = 0;
     data->linear_h = 0;
+    data->grid_target = NULL;
+    data->grid_w = 0;
+    data->grid_h = 0;
+    data->grid_valid = false;
+    data->grid_damage_pending = false;
     // Linear-light compositing requires SDL's Vulkan-based renderers ("gpu" or
     // "vulkan"), which honor the SRGB_LINEAR colorspace on float render targets
     // (linearize -> blend -> re-encode). The OpenGL/software renderers blend in
@@ -475,6 +480,10 @@ void rend_sdl3_destroy(RendererSdl3Data *data)
     if (data->linear_target) {
         SDL_DestroyTexture(data->linear_target);
         data->linear_target = NULL;
+    }
+    if (data->grid_target) {
+        SDL_DestroyTexture(data->grid_target);
+        data->grid_target = NULL;
     }
 
     // Destroy GPU glyph-coverage shader (no-op if it was never created)
@@ -590,7 +599,7 @@ int rend_sdl3_load_fonts(RendererSdl3Data *data, float font_size, const char *fo
 bool rend_sdl3_reload_fonts(RendererSdl3Data *data, float content_scale)
 {
     if (data)
-        data->scene_valid = false;
+        rend_sdl3_invalidate_grid(data);
     if (!data || !data->font)
         return false;
 
@@ -1149,7 +1158,8 @@ static RendCursorShape rend_cursor_shape_of(TerminalCursorShape s)
 
 static void render_visible_cells(RendererSdl3Data *data, TerminalBackend *term,
                                  int display_rows, int display_cols,
-                                 bool cursor_visible, bool populate_only, int scroll_offset)
+                                 bool cursor_visible, bool populate_only, int scroll_offset,
+                                 int row_begin, int row_end)
 {
     g_atlas_draw_pass = !populate_only;
     TerminalPos cursor_pos = terminal_get_cursor_pos(term);
@@ -1168,7 +1178,7 @@ static void render_visible_cells(RendererSdl3Data *data, TerminalBackend *term,
     RendCursorShape cursor_shape =
         rend_cursor_shape_of(terminal_get_cursor_shape(term));
 
-    for (int row = 0; row < display_rows; row++) {
+    for (int row = row_begin; row < row_end; row++) {
         int unified_row = row - scroll_offset;
         TerminalRowIter it;
 
@@ -1901,7 +1911,8 @@ static void render_lottie_layer(RendererSdl3Data *data, TerminalBackend *term,
 // are used by render_scene / the draw path below.
 static void render_panels_into_linear(RendererSdl3Data *data);
 static bool populate_atlas(RendererSdl3Data *data, TerminalBackend *term,
-                           int rows, int cols, bool cursor_visible, int scroll_offset);
+                           int rows, int cols, bool cursor_visible, int scroll_offset,
+                           int row_begin, int row_end);
 
 //
 // portty blends antialiased glyph coverage in *linear* light (like kitty),
@@ -1918,6 +1929,55 @@ static bool populate_atlas(RendererSdl3Data *data, TerminalBackend *term,
 // double-encoded (washed out) by the blit-out. We compensate by sRGB->linear
 // decoding color-glyph texels when they enter the atlas (rend_sdl3_atlas.c,
 // gated on RendSdl3Atlas.linearize_color), so they round-trip exactly too.
+
+// Grow-only RGBA64F / SRGB_LINEAR render target, shared by the scene target
+// and the cached grid layer. Reuses *tex when it already covers w×h; otherwise
+// grows each dimension independently so the allocation only ever expands (a
+// later resize back up reuses it). Returns false with *tex NULL on failure.
+static bool ensure_float_target(SDL_Renderer *renderer, SDL_Texture **tex,
+                                int *cur_w, int *cur_h, int w, int h,
+                                const char *label)
+{
+    if (*tex && *cur_w >= w && *cur_h >= h)
+        return true;
+
+    int alloc_w = *cur_w > w ? *cur_w : w;
+    int alloc_h = *cur_h > h ? *cur_h : h;
+
+    if (*tex) {
+        SDL_DestroyTexture(*tex);
+        *tex = NULL;
+    }
+
+    SDL_PropertiesID props = SDL_CreateProperties();
+    if (!props)
+        return false;
+    SDL_SetNumberProperty(props, SDL_PROP_TEXTURE_CREATE_FORMAT_NUMBER,
+                          SDL_PIXELFORMAT_RGBA64_FLOAT);
+    SDL_SetNumberProperty(props, SDL_PROP_TEXTURE_CREATE_COLORSPACE_NUMBER,
+                          SDL_COLORSPACE_SRGB_LINEAR);
+    SDL_SetNumberProperty(props, SDL_PROP_TEXTURE_CREATE_ACCESS_NUMBER,
+                          SDL_TEXTUREACCESS_TARGET);
+    SDL_SetNumberProperty(props, SDL_PROP_TEXTURE_CREATE_WIDTH_NUMBER, alloc_w);
+    SDL_SetNumberProperty(props, SDL_PROP_TEXTURE_CREATE_HEIGHT_NUMBER, alloc_h);
+    SDL_Texture *t = SDL_CreateTextureWithProperties(renderer, props);
+    SDL_DestroyProperties(props);
+
+    if (!t) {
+        vlog("%s %dx%d unavailable (%s)\n", label, alloc_w, alloc_h,
+             SDL_GetError());
+        return false;
+    }
+
+    SDL_SetTextureScaleMode(t, SDL_SCALEMODE_NEAREST);
+    SDL_SetTextureBlendMode(t, SDL_BLENDMODE_NONE);
+    *tex = t;
+    *cur_w = alloc_w;
+    *cur_h = alloc_h;
+    vlog("%s grown to %dx%d RGBA64F / SRGB_LINEAR (output %dx%d)\n",
+         label, alloc_w, alloc_h, w, h);
+    return true;
+}
 
 // Ensure a linear float render target large enough for the currently bound
 // target's pixel size, writing that size to *out_w/*out_h (the top-left region
@@ -1953,49 +2013,60 @@ static bool ensure_linear_target(RendererSdl3Data *data, int *out_w, int *out_h)
         *out_h = h;
 
     // Reuse whenever the existing target already covers the output (grow-only).
-    if (data->linear_target && data->linear_w >= w && data->linear_h >= h)
-        return true;
-
-    // Need a bigger target. Grow each dimension independently so the allocation
-    // only ever expands (and so a later resize back up reuses it).
-    int alloc_w = data->linear_w > w ? data->linear_w : w;
-    int alloc_h = data->linear_h > h ? data->linear_h : h;
-
-    if (data->linear_target) {
-        SDL_DestroyTexture(data->linear_target);
-        data->linear_target = NULL;
-    }
-
-    SDL_PropertiesID props = SDL_CreateProperties();
-    if (!props)
-        return false;
-    SDL_SetNumberProperty(props, SDL_PROP_TEXTURE_CREATE_FORMAT_NUMBER,
-                          SDL_PIXELFORMAT_RGBA64_FLOAT);
-    SDL_SetNumberProperty(props, SDL_PROP_TEXTURE_CREATE_COLORSPACE_NUMBER,
-                          SDL_COLORSPACE_SRGB_LINEAR);
-    SDL_SetNumberProperty(props, SDL_PROP_TEXTURE_CREATE_ACCESS_NUMBER,
-                          SDL_TEXTUREACCESS_TARGET);
-    SDL_SetNumberProperty(props, SDL_PROP_TEXTURE_CREATE_WIDTH_NUMBER, alloc_w);
-    SDL_SetNumberProperty(props, SDL_PROP_TEXTURE_CREATE_HEIGHT_NUMBER, alloc_h);
-    SDL_Texture *tex = SDL_CreateTextureWithProperties(data->renderer, props);
-    SDL_DestroyProperties(props);
-
-    if (!tex) {
-        vlog("Linear render target %dx%d unavailable (%s); falling back to "
-             "legacy sRGB blending\n",
-             alloc_w, alloc_h, SDL_GetError());
+    if (!ensure_float_target(data->renderer, &data->linear_target,
+                             &data->linear_w, &data->linear_h, w, h,
+                             "Linear render target")) {
+        if (data->linear_ok)
+            vlog("Falling back to legacy sRGB blending\n");
         data->linear_ok = false;
         return false;
     }
-
-    SDL_SetTextureScaleMode(tex, SDL_SCALEMODE_NEAREST);
-    SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_NONE);
-    data->linear_target = tex;
-    data->linear_w = alloc_w;
-    data->linear_h = alloc_h;
-    vlog("Linear render target grown to %dx%d RGBA64F / SRGB_LINEAR (output %dx%d)\n",
-         alloc_w, alloc_h, w, h);
     return true;
+}
+
+// The cached grid layer is a window-sized transparent linear texture. It is
+// only meaningful on the linear-light path; the legacy sRGB fallback draws the
+// grid straight into the scene each frame.
+static bool ensure_grid_target(RendererSdl3Data *data, int w, int h)
+{
+    return ensure_float_target(data->renderer, &data->grid_target,
+                               &data->grid_w, &data->grid_h, w, h,
+                               "Grid layer target");
+}
+
+void rend_sdl3_invalidate_grid(RendererSdl3Data *data)
+{
+    if (!data)
+        return;
+    data->grid_valid = false;
+    data->grid_damage_pending = false;
+    data->scene_valid = false;
+}
+
+void rend_sdl3_damage_grid(RendererSdl3Data *data, int top, int left,
+                           int bottom, int right)
+{
+    if (!data)
+        return;
+    data->scene_valid = false;
+    if (!data->grid_valid)
+        return; /* a full rebuild is already pending and covers this rect */
+    if (!data->grid_damage_pending) {
+        data->gd_top = top;
+        data->gd_left = left;
+        data->gd_bottom = bottom;
+        data->gd_right = right;
+        data->grid_damage_pending = true;
+    } else {
+        if (top < data->gd_top)
+            data->gd_top = top;
+        if (left < data->gd_left)
+            data->gd_left = left;
+        if (bottom > data->gd_bottom)
+            data->gd_bottom = bottom;
+        if (right > data->gd_right)
+            data->gd_right = right;
+    }
 }
 
 // One-shot canary: composite 50%-coverage white over black through the linear
@@ -2136,7 +2207,8 @@ static void blit_linear_to_output(RendererSdl3Data *data, SDL_Texture *out,
 static void render_scene(RendererSdl3Data *data, TerminalBackend *term,
                          int display_rows, int display_cols,
                          bool cursor_visible, bool with_sixel, int scroll_offset,
-                         bool with_panels, SDL_Color clear_color, SDL_Texture *dst)
+                         bool with_panels, SDL_Color clear_color, SDL_Texture *dst,
+                         SDL_Texture *grid_layer)
 {
     SDL_Texture *prev = SDL_GetRenderTarget(data->renderer);
     SDL_Texture *out = dst ? dst : prev; // sRGB destination being encoded onto
@@ -2181,7 +2253,21 @@ static void render_scene(RendererSdl3Data *data, TerminalBackend *term,
         render_images(data, term, true);    /* kitty z<0 behind text */
         render_lottie_layer(data, term, 1); /* background lottie */
     }
-    render_visible_cells(data, term, display_rows, display_cols, cursor_visible, false, scroll_offset);
+    /* Text grid: blit the cached grid layer when the caller built one (the
+     * window path during animation), else draw it fresh into the scene. The
+     * layer was rendered source-over into transparency, so its RGB is already
+     * premultiplied by coverage — blit it with the premultiplied blend mode
+     * (a straight-alpha blend would multiply coverage in twice and darken the
+     * text). Empty cells are transparent, so the background image / Lottie
+     * drawn above shows through exactly as a fresh draw would. */
+    if (grid_layer) {
+        SDL_FRect r = { 0, 0, (float)out_w, (float)out_h };
+        SDL_SetTextureBlendMode(grid_layer, SDL_BLENDMODE_BLEND_PREMULTIPLIED);
+        SDL_RenderTexture(data->renderer, grid_layer, &r, &r);
+        SDL_SetTextureBlendMode(grid_layer, SDL_BLENDMODE_NONE);
+    } else {
+        render_visible_cells(data, term, display_rows, display_cols, cursor_visible, false, scroll_offset, 0, display_rows);
+    }
     if (with_sixel) {
         render_lottie_layer(data, term, 0); /* foreground lottie */
         render_images(data, term, false);   /* sixel/iTerm2 + kitty z>=0 on top */
@@ -2480,14 +2566,14 @@ static void build_panel_terminal(RendererSdl3Data *data, int slot)
 
     // First, populate the atlas with panel glyphs (may differ from the main
     // terminal's; panel build runs after the main atlas work is complete).
-    populate_atlas(data, pr->et.term, term_rows, term_cols, false, 0);
+    populate_atlas(data, pr->et.term, term_rows, term_cols, false, 0, 0, term_rows);
 
     // Render the panel content through the one sanctioned gamma-correct path.
     // No panel chrome layer inside the content texture — the chrome is drawn
     // by render_panels_into_linear as part of the frame.
     SDL_Color panel_bg = { 38, 38, 44, 255 };
     render_scene(data, pr->et.term, term_rows, term_cols, false, false, 0, false,
-                 panel_bg, pr->tex);
+                 panel_bg, pr->tex, NULL);
 }
 
 // Two-phase atlas populate (shared by sdl3_draw_terminal and sdl3_render_to_png):
@@ -2504,11 +2590,12 @@ static void build_panel_terminal(RendererSdl3Data *data, int slot)
 // and makes the pass start over.
 // Returns true if the atlas dropped anything during the pass.
 static bool populate_atlas(RendererSdl3Data *data, TerminalBackend *term,
-                           int rows, int cols, bool cursor_visible, int scroll_offset)
+                           int rows, int cols, bool cursor_visible, int scroll_offset,
+                           int row_begin, int row_end)
 {
     data->atlas.packing.eviction_occurred = false;
     data->atlas.packing.reset_occurred = false;
-    render_visible_cells(data, term, rows, cols, cursor_visible, true, scroll_offset);
+    render_visible_cells(data, term, rows, cols, cursor_visible, true, scroll_offset, row_begin, row_end);
 
     // A reset is bounded: if the frame does not fit the atlas even after two
     // restarts, the cells that did not make it stay blank for this frame.
@@ -2517,7 +2604,7 @@ static bool populate_atlas(RendererSdl3Data *data, TerminalBackend *term,
         restarts++;
         data->atlas.packing.reset_occurred = false;
         rend_sdl3_atlas_flush(&data->atlas);
-        render_visible_cells(data, term, rows, cols, cursor_visible, true, scroll_offset);
+        render_visible_cells(data, term, rows, cols, cursor_visible, true, scroll_offset, row_begin, row_end);
     }
 
     rend_sdl3_atlas_flush(&data->atlas);
@@ -2565,7 +2652,66 @@ void rend_sdl3_draw_terminal(RendererSdl3Data *data, TerminalBackend *term,
     if (display_cols > term_cols)
         display_cols = term_cols;
 
-    bool evicted = populate_atlas(data, term, display_rows, display_cols, cursor_visible, data->scroll.scroll_offset);
+    /* The text grid is cached in a transparent linear layer (grid_target).
+     * Grid-content damage re-renders only the damaged rows; a full
+     * invalidation (or first build / growth) re-renders every row; an
+     * animation tick re-blits the layer untouched. The legacy sRGB fallback
+     * has no float layer and draws the grid fresh in the scene pass. */
+    int out_w = 0, out_h = 0;
+    bool have_out = SDL_GetCurrentRenderOutputSize(data->renderer, &out_w, &out_h);
+
+    bool evicted = false;
+    bool use_grid_cache = false;
+    if (data->linear_ok && have_out) {
+        bool rebuild;
+        bool full_clear;
+        int rb = 0, re = display_rows;
+        if (!data->grid_valid || data->grid_w < out_w || data->grid_h < out_h) {
+            rebuild = true;
+            full_clear = true;
+        } else if (data->grid_damage_pending) {
+            rb = data->gd_top < 0 ? 0 : data->gd_top;
+            re = data->gd_bottom + 1;
+            if (re > display_rows)
+                re = display_rows;
+            rebuild = rb < re;
+            full_clear = false;
+            data->grid_damage_pending = false;
+        } else {
+            rebuild = false;
+            full_clear = false;
+        }
+
+        if (rebuild) {
+            evicted = populate_atlas(data, term, display_rows, display_cols, cursor_visible, data->scroll.scroll_offset, rb, re);
+            if (ensure_grid_target(data, out_w, out_h)) {
+                SDL_Texture *prev = SDL_GetRenderTarget(data->renderer);
+                SDL_FlushRenderer(data->renderer);
+                SDL_SetRenderTarget(data->renderer, data->grid_target);
+                SDL_SetRenderDrawBlendMode(data->renderer, SDL_BLENDMODE_NONE);
+                SDL_SetRenderDrawColor(data->renderer, 0, 0, 0, 0);
+                if (full_clear) {
+                    SDL_RenderClear(data->renderer);
+                } else {
+                    SDL_FRect clr = { 0, (float)(rb * data->cell_height),
+                                      (float)out_w,
+                                      (float)((re - rb) * data->cell_height) };
+                    SDL_RenderFillRect(data->renderer, &clr);
+                }
+                render_visible_cells(data, term, display_rows, display_cols, cursor_visible, false, data->scroll.scroll_offset, rb, re);
+                SDL_FlushRenderer(data->renderer);
+                SDL_SetRenderTarget(data->renderer, prev);
+                data->grid_valid = true;
+                data->grid_damage_pending = false;
+                use_grid_cache = true;
+            }
+        } else {
+            use_grid_cache = data->grid_valid;
+        }
+    } else {
+        /* Legacy path: populate the atlas; render_scene draws the grid. */
+        evicted = populate_atlas(data, term, display_rows, display_cols, cursor_visible, data->scroll.scroll_offset, 0, display_rows);
+    }
 
     // Build textures for dirty panels BEFORE the scene pass: panel content
     // builds composite into the shared grow-only linear target, which the scene
@@ -2584,13 +2730,13 @@ void rend_sdl3_draw_terminal(RendererSdl3Data *data, TerminalBackend *term,
     // composited into the same linear frame, and draw sixel images.
     SDL_Color bg = { data->colors.bg_r, data->colors.bg_g, data->colors.bg_b, data->colors.bg_a };
     render_scene(data, term, display_rows, display_cols, cursor_visible, true,
-                 data->scroll.scroll_offset, true, bg, NULL);
+                 data->scroll.scroll_offset, true, bg, NULL,
+                 use_grid_cache ? data->grid_target : NULL);
 
     // linear_target now holds this frame, unless the legacy sRGB path drew
     // straight to the window.
-    int out_w = 0, out_h = 0;
     if (data->linear_ok && data->linear_target && !SDL_GetRenderTarget(data->renderer) &&
-        SDL_GetCurrentRenderOutputSize(data->renderer, &out_w, &out_h)) {
+        have_out) {
         data->scene_valid = true;
         data->scene_w = out_w;
         data->scene_h = out_h;
@@ -2631,7 +2777,7 @@ void rend_sdl3_log_stats(RendererSdl3Data *data)
 void rend_sdl3_resize(RendererSdl3Data *data, int width, int height)
 {
     if (data)
-        data->scene_valid = false;
+        rend_sdl3_invalidate_grid(data);
     if (!data)
         return;
 
@@ -2683,7 +2829,7 @@ bool rend_sdl3_get_diag(RendererSdl3Data *data, PorttyDiag *out)
 void rend_sdl3_scroll(RendererSdl3Data *data, TerminalBackend *term, int delta)
 {
     if (data)
-        data->scene_valid = false;
+        rend_sdl3_invalidate_grid(data);
     if (!data)
         return;
     rend_scroll(&data->scroll, term, delta);
@@ -2692,7 +2838,7 @@ void rend_sdl3_scroll(RendererSdl3Data *data, TerminalBackend *term, int delta)
 void rend_sdl3_reset_scroll(RendererSdl3Data *data)
 {
     if (data)
-        data->scene_valid = false;
+        rend_sdl3_invalidate_grid(data);
     if (!data)
         return;
     rend_reset_scroll(&data->scroll);
@@ -2708,7 +2854,7 @@ int rend_sdl3_get_scroll_offset(RendererSdl3Data *data)
 void rend_sdl3_set_overlay(RendererSdl3Data *data, TerminalBackend *overlay)
 {
     if (data)
-        data->scene_valid = false;
+        rend_sdl3_invalidate_grid(data);
     if (!data || !overlay)
         return;
     rend_set_overlay(&data->scroll, overlay);
@@ -2717,7 +2863,7 @@ void rend_sdl3_set_overlay(RendererSdl3Data *data, TerminalBackend *overlay)
 void rend_sdl3_clear_overlay(RendererSdl3Data *data)
 {
     if (data)
-        data->scene_valid = false;
+        rend_sdl3_invalidate_grid(data);
     if (!data)
         return;
     rend_clear_overlay(&data->scroll);
@@ -2878,13 +3024,13 @@ SDL_Surface *rend_sdl3_render_offscreen(RendererSdl3Data *data, TerminalBackend 
     }
 
     rend_sdl3_atlas_begin_frame(&data->atlas);
-    populate_atlas(data, term, term_rows, term_cols, false, scroll_offset);
+    populate_atlas(data, term, term_rows, term_cols, false, scroll_offset, 0, term_rows);
 
     // Draw the scene gamma-correct (linear-light) into `target`
     // so the capture matches on-screen output, including sixel images.
     // Panels are window chrome and are not part of an offscreen render.
     SDL_Color bg = { data->colors.bg_r, data->colors.bg_g, data->colors.bg_b, data->colors.bg_a };
-    render_scene(data, term, term_rows, term_cols, false, true, scroll_offset, false, bg, NULL);
+    render_scene(data, term, term_rows, term_cols, false, true, scroll_offset, false, bg, NULL, NULL);
 
     data->width = saved_w;
     data->height = saved_h;
@@ -3008,7 +3154,7 @@ int rend_sdl3_render_to_png(RendererSdl3Data *data, TerminalBackend *term,
 void rend_sdl3_set_content_scale(RendererSdl3Data *data, float scale)
 {
     if (data)
-        data->scene_valid = false;
+        rend_sdl3_invalidate_grid(data);
     if (!data)
         return;
     if (scale > 0.0f) {
@@ -3020,7 +3166,7 @@ void rend_sdl3_set_content_scale(RendererSdl3Data *data, float scale)
 void rend_sdl3_set_display_scale(RendererSdl3Data *data, float scale)
 {
     if (data)
-        data->scene_valid = false;
+        rend_sdl3_invalidate_grid(data);
     if (!data)
         return;
     if (scale > 0.0f)

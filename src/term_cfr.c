@@ -43,8 +43,14 @@ typedef struct
     TerminalBackend *term;
 
     /* Damage tracking — accumulated rectangle since last clear_redraw.
-     * coffer provides its own damage callback; we union into this. */
+     * coffer reports grid-content damage and image/overlay damage on two
+     * separate channels. The content rect (damage_rect_valid) is what the
+     * renderer applies to its cached grid layer; needs_redraw is the broader
+     * "present a frame" flag, which image damage also sets. A grid-affecting
+     * UI mark (cursor blink, selection, scroll) unions a full-screen rect, so
+     * every grid change flows through the same rect mechanism. */
     bool needs_redraw;
+    bool damage_rect_valid;
     int damage_top, damage_bottom, damage_left, damage_right;
 
     /* Latest property values (mirrored from callbacks). */
@@ -150,17 +156,20 @@ static TerminalColor style_color(const CfrTerm *vt, const CfrStyleColor *c,
 static void damage_init(CfrBackendData *d)
 {
     d->needs_redraw = false;
+    d->damage_rect_valid = false;
     d->damage_top = d->damage_bottom = d->damage_left = d->damage_right = 0;
 }
 
+/* Union a grid-content rect. Marks the grid dirty (rebuild the cached grid
+ * layer) and the scene dirty (present). Image damage does not come here. */
 static void damage_union(CfrBackendData *d, int t, int l, int b, int r)
 {
-    if (!d->needs_redraw) {
+    if (!d->damage_rect_valid) {
         d->damage_top = t;
         d->damage_bottom = b;
         d->damage_left = l;
         d->damage_right = r;
-        d->needs_redraw = true;
+        d->damage_rect_valid = true;
     } else {
         if (t < d->damage_top)
             d->damage_top = t;
@@ -171,6 +180,7 @@ static void damage_union(CfrBackendData *d, int t, int l, int b, int r)
         if (r > d->damage_right)
             d->damage_right = r;
     }
+    d->needs_redraw = true;
 }
 
 /* ------------------------------------------------------------------ */
@@ -194,6 +204,16 @@ static void cb_damage(CfrRect rect, void *user)
     if (d->term && terminal_selection_overlaps_damage(d->term,
                                                       rect.start_row, rect.start_col, rect.end_row, rect.end_col))
         d->selection_damaged = true;
+}
+
+/* Image/overlay pixels changed (sixel, kitty, Lottie frame switch). The grid
+ * cells underneath are unchanged: mark the scene for re-presenting but leave
+ * the cached grid layer intact. */
+static void cb_image_damage(CfrRect rect, void *user)
+{
+    (void)rect;
+    CfrBackendData *d = user;
+    d->needs_redraw = true;
 }
 
 static void cb_moverect(CfrRect dst, CfrRect src, void *user)
@@ -253,7 +273,8 @@ static void cb_set_color(int code, uint32_t rgb, bool set, void *user)
     default:
         return;
     }
-    d->needs_redraw = true;
+    /* A default fg/bg/cursor color change re-tints the whole grid. */
+    damage_union(d, 0, 0, INT_MAX, INT_MAX);
 }
 
 static void cb_set_title(const char *utf8, void *user)
@@ -536,6 +557,7 @@ static bool cfr_back_init(TerminalBackend *term, const CfrConfig *cfg)
 
     CfrCallbacks cb = {
         .damage = cb_damage,
+        .image_damage = cb_image_damage,
         .moverect = cb_moverect,
         .movecursor = cb_movecursor,
         .bell = cb_bell,
@@ -824,8 +846,17 @@ static void cfr_back_flush_damage(TerminalBackend *term)
         cfr_damage_flush(d->vt);
 }
 /* Flag a redraw for a change coffer can't see (cursor blink, selection,
- * scroll view, focus, resize). Full-grid repaint, so no precise rect needed. */
+ * scroll view, focus, resize). Grid-affecting, so union a full-screen rect:
+ * the renderer rebuilds the whole cached grid layer. */
 static void cfr_back_mark_dirty(TerminalBackend *term)
+{
+    CfrBackendData *d = term->backend_data;
+    if (d)
+        damage_union(d, 0, 0, INT_MAX, INT_MAX);
+}
+/* Flag a scene-only redraw (panel chrome, image/overlay pixels): present a
+ * frame but leave the cached grid layer intact. */
+static void cfr_back_mark_scene_dirty(TerminalBackend *term)
 {
     CfrBackendData *d = term->backend_data;
     if (d)
@@ -835,7 +866,7 @@ static bool cfr_back_get_damage_rect(TerminalBackend *term,
                                      TerminalDamageRect *rect)
 {
     CfrBackendData *d = term->backend_data;
-    if (!d || !d->needs_redraw || !rect)
+    if (!d || !d->damage_rect_valid || !rect)
         return false;
     rect->start_row = d->damage_top;
     rect->start_col = d->damage_left;
@@ -1175,6 +1206,7 @@ TerminalBackend terminal_backend_cfr = {
     .clear_redraw = cfr_back_clear_redraw,
     .flush_damage = cfr_back_flush_damage,
     .mark_dirty = cfr_back_mark_dirty,
+    .mark_scene_dirty = cfr_back_mark_scene_dirty,
     .get_damage_rect = cfr_back_get_damage_rect,
     .get_scrollback_lines = cfr_back_get_scrollback_lines,
     .get_scrollback_capacity = cfr_back_get_scrollback_capacity,

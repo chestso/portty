@@ -1915,7 +1915,7 @@ static void sdl3_panel_hide(PorttyBackend *self, int id)
         return;
     rend_sdl3_panel_hide(&d->rend, id);
     if (d->term)
-        terminal_mark_dirty(d->term);
+        terminal_mark_scene_dirty(d->term);
 }
 
 static int sdl3_panel_hit_test(PorttyBackend *self, int px, int py, bool *close_btn)
@@ -1930,7 +1930,7 @@ static void sdl3_panel_set_hover(PorttyBackend *self, int id, bool hovered)
         return;
     rend_sdl3_panel_set_hover(&d->rend, id, hovered);
     if (d->term)
-        terminal_mark_dirty(d->term);
+        terminal_mark_scene_dirty(d->term);
 }
 
 // ── Notification panel ───────────────────────────────────────────────────
@@ -1987,8 +1987,8 @@ static void sdl3_notify(PorttyBackend *self, const char *title, const char *body
     // The panel lives in the chrome layer above the grid, so nothing else
     // may have marked the terminal dirty — a notification that arrives on
     // its own (a BEL from a finished command, a dump result) has to draw
-    // itself.
-    terminal_mark_dirty(d->term);
+    // itself. Scene-only: the cached grid layer is reused.
+    terminal_mark_scene_dirty(d->term);
 }
 
 static bool sdl3_notify_active(PorttyBackend *self)
@@ -2597,7 +2597,7 @@ static void sdl3_free_running_frame(Sdl3BackendData *d, TerminalBackend *term)
     Uint64 v = pacer_begin(&d->pacer, SDL_GetTicksNS());
     d->last_sample_ns = v;
     if (terminal_anim_present(term, v / 1000, pacer_hold_ns(&d->pacer) / 1000))
-        terminal_mark_dirty(term);
+        terminal_mark_scene_dirty(term);
 }
 
 // Paced mode, PACER_PROBING and PACER_LOCKED: sample the animations for the
@@ -2617,10 +2617,11 @@ static void sdl3_render_paced(Sdl3BackendData *d, TerminalBackend *term)
     // when empty).
     terminal_flush_damage(term);
     if (changed) {
-        // A Lottie frame changed: take the engine's damage into this
-        // frame (or the next pass would redraw for it again) and force
-        // the repaint.
-        terminal_mark_dirty(term);
+        // A Lottie frame changed: the engine reports it on the image-damage
+        // channel (drained above), which marks the scene for re-presenting
+        // without touching the cached grid layer. Mark scene-dirty as well
+        // so the repaint is forced even if the image callback is unset.
+        terminal_mark_scene_dirty(term);
     }
 
     bool held = false;
@@ -2971,7 +2972,7 @@ static int sdl3_run(PorttyBackend *self)
                     break;
 
                 case EVENT_NOTIFY_SHOW:
-                    terminal_mark_dirty(term);
+                    terminal_mark_scene_dirty(term);
                     break;
 
                 case EVENT_WAKE:
@@ -3226,6 +3227,14 @@ static int sdl3_run(PorttyBackend *self)
 
         // === 3. Render (only blocking call during active rendering) ===
         terminal_flush_damage(term);
+        /* Apply grid-content damage to the renderer's cached grid layer.
+         * coffer reports image/animation damage on a separate channel that
+         * only sets needs_redraw, so a pure animation tick leaves the grid
+         * layer intact and re-blits it. */
+        TerminalDamageRect grid_rect;
+        if (terminal_get_damage_rect(term, &grid_rect))
+            rend_sdl3_damage_grid(rend, grid_rect.start_row, grid_rect.start_col,
+                                  grid_rect.end_row, grid_rect.end_col);
         if (d->pacing && pacer_mode(&d->pacer) != PACER_FREE) {
             sdl3_render_paced(d, term);
         } else if (terminal_needs_redraw(term)) {

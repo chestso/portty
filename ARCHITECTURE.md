@@ -304,7 +304,9 @@ The render step draws one frame when `terminal_needs_redraw()` says so.
 1. **Populate the atlas.** Walk the visible cells and cache any missing glyph;
    nothing is drawn yet. Room comes from entries the current frame has not
    touched, so a frame that fits needs one pass. Only a full reset of the atlas
-   makes the pass restart.
+   makes the pass restart. Skipped entirely when the cached grid layer (below)
+   is still valid — an animation tick re-blits the layer instead of re-walking
+   the cells.
 2. **Flush staging.** Upload the staged glyph pixels to the GPU texture in one
    batch. The draw pass never inserts a glyph: one cached after this flush would
    sample texels the GPU does not have yet, so a draw-time miss stays blank for
@@ -313,10 +315,33 @@ The render step draws one frame when `terminal_needs_redraw()` says so.
 
 **One render path.** `render_scene()` serves every surface: the main view, the
 pager overlay, PNG export, and panel content. It clears to the destination's
-base colour, draws the cells (glyphs, underline spans, cursor, selection),
-draws Lottie layers and sixel/iTerm2/kitty images (kitty `z < 0` behind the
-text, everything else on top), composites the panel chrome, and blits the
-result out with a single sRGB encode.
+base colour, draws the cells (glyphs, underline spans, cursor, selection) — or
+blits the cached grid layer when the window path supplies one — draws Lottie
+layers and sixel/iTerm2/kitty images (kitty `z < 0` behind the text, everything
+else on top), composites the panel chrome, and blits the result out with a
+single sRGB encode.
+
+**Cached grid layer.** The text grid (cell backgrounds, glyphs, underline and
+strikethrough spans, cursor, selection) is independent of the animated image
+layers, so the window path renders it into its own grow-only transparent
+`RGBA64_FLOAT` / `SRGB_LINEAR` texture (`grid_target`) and re-blits it each
+frame. An animation tick therefore costs one textured blit instead of five row
+passes over every cell. The layer is drawn source-over into transparency, so
+its RGB is premultiplied by coverage; the composite blit uses
+`SDL_BLENDMODE_BLEND_PREMULTIPLIED` (a straight-alpha blend would apply coverage
+twice and darken the text).
+
+Updates are damage-driven. coffer reports grid-content damage and image/overlay
+damage on two separate callbacks (`damage` and `image_damage`); the bridge unions
+the content rect and exposes it through `terminal_get_damage_rect`, while image
+damage only sets `needs_redraw`. Each frame the backend applies that rect with
+`rend_sdl3_damage_grid()`, which re-renders **only the damaged rows** into the
+layer (clear that band, populate its glyphs, redraw it). A grid-affecting UI
+change — cursor blink, selection, scroll, resize, scale, font reload, overlay —
+unions a full-screen rect (`terminal_mark_dirty` / `rend_sdl3_invalidate_grid`),
+rebuilding the whole layer. Image and panel changes mark the scene only
+(`terminal_mark_scene_dirty`), so the layer is reused untouched. The legacy sRGB
+fallback has no float layer and draws the grid fresh each frame.
 
 **Linear light.** The scene is drawn into a grow-only `RGBA64_FLOAT` /
 `SRGB_LINEAR` target (`linear_target`), so glyph coverage blends in linear
@@ -662,6 +687,10 @@ the pace trace, not a unit test.
   decides.
 - **`render_scene()` is the only way to draw a terminal surface**, and every use
   of it invalidates the held scene.
+- **The cached grid layer is premultiplied.** It is rendered source-over into
+  transparency and composited with `SDL_BLENDMODE_BLEND_PREMULTIPLIED`; a
+  straight-alpha blit darkens the text. Only grid-affecting changes invalidate
+  it — animation damage does not.
 - **The draw pass never inserts into the atlas.** A miss stays blank for a
   frame rather than sampling a texel that was never uploaded.
 - **The atlas is emptied before a font reload creates new faces.**

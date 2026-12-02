@@ -197,9 +197,15 @@ struct TerminalBackend
     /* Drain VT-engine damage into needs_redraw (consumer-controlled timing;
      * call once per frame before the redraw decision). */
     void (*flush_damage)(TerminalBackend *term);
-    /* Mark the terminal dirty for a change the VT engine can't see (cursor
-     * blink, selection, scroll view, focus, resize). */
+    /* Mark the grid dirty for a change the VT engine can't see (cursor
+     * blink, selection, scroll view, focus, resize). Unions a full-screen
+     * damage rect, so the renderer rebuilds the whole cached grid layer. */
     void (*mark_dirty)(TerminalBackend *term);
+    /* Mark only the scene dirty (panel chrome, image pixels): present a
+     * frame but reuse the cached grid layer. */
+    void (*mark_scene_dirty)(TerminalBackend *term);
+    /* The accumulated grid-content damage rect (false when none). Image
+     * damage is NOT included — it sets needs_redraw without a grid rect. */
     bool (*get_damage_rect)(TerminalBackend *term, TerminalDamageRect *rect);
     int (*get_scrollback_lines)(TerminalBackend *term);
     /* Configured scrollback capacity in lines (0 = disabled), independent of
@@ -337,9 +343,11 @@ void terminal_clear_redraw(TerminalBackend *term);
  * content changes. Call once per frame, after draining PTY input and before the
  * redraw decision. */
 void terminal_flush_damage(TerminalBackend *term);
-/* Flag a redraw for a change the VT engine doesn't know about (cursor blink,
- * selection, scrollback view, focus, resize). */
+/* Flag a grid redraw for a change the VT engine doesn't know about (cursor
+ * blink, selection, scrollback view, focus, resize). Full-grid rect. */
 void terminal_mark_dirty(TerminalBackend *term);
+/* Flag a scene-only redraw (panel chrome, image pixels); reuse the grid. */
+void terminal_mark_scene_dirty(TerminalBackend *term);
 bool terminal_get_damage_rect(TerminalBackend *term, TerminalDamageRect *rect);
 int terminal_get_scrollback_lines(TerminalBackend *term);
 int terminal_get_scrollback_capacity(TerminalBackend *term);
