@@ -1185,10 +1185,10 @@ static void test_key_events_carry_the_event_subfield(void)
     destroy_key_mock_term(term);
 }
 
-/* Without the flag the child never sees a release: a key that produces text
- * or a legacy byte has no event form, and inventing one would produce
- * sequences no application asked for. */
-static void test_release_is_silent_without_the_flag(void)
+/* Without the flag the child never sees a release. With Report event
+ * types a release is a CSI-u key even for a text key: the press was text,
+ * but the release has no text, so the event type needs the key form. */
+static void test_release_silent_without_flag_csi_u_with_it(void)
 {
     reset_state();
     TerminalBackend *term = create_emit_term();
@@ -1199,13 +1199,11 @@ static void test_release_is_silent_without_the_flag(void)
                                 0, CFR_KEY_RELEASE);
     ASSERT_EQ(g_emit_len, (size_t)0);
 
-    /* A plain text key: its press is text, so a release has nothing to say
-     * even with the flag pushed. */
     terminal_process_input(term, "\x1b[>2u", 6);
     clear_emit();
     portty_app_handle_key_event(&app, TERM_KEY_NONE, TERM_MOD_NONE, 'q',
                                 0, CFR_KEY_RELEASE);
-    ASSERT_EQ(g_emit_len, (size_t)0);
+    ASSERT_STR_EQ(g_emit_buf, "\x1b[113;1:3u");
 
     destroy_key_mock_term(term);
 }
@@ -1530,7 +1528,7 @@ int main(int argc, char *argv[])
     RUN_TEST(test_release_does_not_reset_input_state);
     RUN_TEST(test_release_does_not_reset_the_terminal);
     RUN_TEST(test_key_events_carry_the_event_subfield);
-    RUN_TEST(test_release_is_silent_without_the_flag);
+    RUN_TEST(test_release_silent_without_flag_csi_u_with_it);
     RUN_TEST(test_repeat_without_the_flag_is_a_press);
     RUN_TEST(test_shifted_key_keeps_the_unshifted_code);
     RUN_TEST(test_host_shortcuts_match_the_shifted_form);

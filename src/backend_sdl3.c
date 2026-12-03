@@ -2907,12 +2907,13 @@ static bool keypad_is_text(int term_key)
 /* Resolve an SDL key event to the identity portty forwards to the child: a
  * mapped functional key, or a printable key code and its shifted form.
  * Plain text keys resolve to nothing — their text arrives as
- * SDL_EVENT_TEXT_INPUT. They only become key events when Ctrl or Alt makes
- * them a key, or when the child asked for `Report all keys as escape
- * codes`. */
+ * SDL_EVENT_TEXT_INPUT. They become key events when Ctrl or Alt makes
+ * them a key, when the child asked for `Report all keys as escape
+ * codes`, or on a release under `Report event types` (a release has no
+ * text, so the engine reports it as a CSI-u key). */
 static bool sdl_resolve_key(const SDL_KeyboardEvent *ev, bool report_all,
-                            int *term_key, uint32_t *codepoint,
-                            uint32_t *shifted)
+                            bool text_release, int *term_key,
+                            uint32_t *codepoint, uint32_t *shifted)
 {
     *term_key = TERM_KEY_NONE;
     *codepoint = 0;
@@ -2920,7 +2921,7 @@ static bool sdl_resolve_key(const SDL_KeyboardEvent *ev, bool report_all,
     for (int i = 0; i < (int)(sizeof(key_map) / sizeof(key_map[0])); i++) {
         if (key_map[i].sdl_key == (int)ev->key) {
             if (keypad_is_text(key_map[i].term_key) && !report_all &&
-                !(ev->mod & (SDL_KMOD_CTRL | SDL_KMOD_ALT)))
+                !text_release && !(ev->mod & (SDL_KMOD_CTRL | SDL_KMOD_ALT)))
                 return false;
             *term_key = key_map[i].term_key;
             return true;
@@ -2928,11 +2929,13 @@ static bool sdl_resolve_key(const SDL_KeyboardEvent *ev, bool report_all,
     }
     if (ev->scancode == 0)
         return false;
-    if (!report_all && !(ev->mod & (SDL_KMOD_CTRL | SDL_KMOD_ALT)))
+    if (!report_all && !text_release &&
+        !(ev->mod & (SDL_KMOD_CTRL | SDL_KMOD_ALT)))
         return false;
     /* The key code is the unshifted codepoint: Shift travels in the
-     * modifier bitmask, and the shifted form is only needed by the legacy
-     * encoding, which folds it into the key for non-letters. */
+     * modifier bitmask. The shifted form folds Shift into the legacy
+     * byte for non-letters, and feeds the CSI-u shifted alternate and
+     * associated text the kitty protocol reports. */
     SDL_Keycode base = SDL_GetKeyFromScancode(ev->scancode, SDL_KMOD_NONE,
                                               false);
     SDL_Keycode upper = SDL_GetKeyFromScancode(ev->scancode, SDL_KMOD_SHIFT,
@@ -2949,12 +2952,15 @@ static void sdl_dispatch_key(Sdl3BackendData *d, RendererSdl3Data *rend,
                              TerminalBackend *term, const SDL_KeyboardEvent *ev,
                              CfrKeyEvent event)
 {
-    bool report_all = (terminal_get_kitty_kb_flags(term) &
-                       TERM_KITTY_REPORT_ALL) != 0;
+    uint32_t flags = terminal_get_kitty_kb_flags(term);
+    bool report_all = (flags & TERM_KITTY_REPORT_ALL) != 0;
+    bool text_release = (flags & TERM_KITTY_REPORT_EVENT_TYPES) != 0 &&
+                        event == CFR_KEY_RELEASE;
     int term_key = TERM_KEY_NONE;
     uint32_t codepoint = 0;
     uint32_t shifted = 0;
-    if (!sdl_resolve_key(ev, report_all, &term_key, &codepoint, &shifted))
+    if (!sdl_resolve_key(ev, report_all, text_release, &term_key, &codepoint,
+                         &shifted))
         return;
 
     KeyboardResult result = portty_app_handle_key_event(

@@ -117,4 +117,65 @@ if grep -q '1;6A' "$tmp/scroll-out.txt"; then
 	fail "the scroll chord reached the child"
 fi
 
+# Report associated text (flags 0x19 = disambig + report-all + text): a
+# shifted key carries the character it types as the third CSI-u
+# parameter, so Shift+1 is `!` (33), not the base key `1`. A plain key
+# carries its own codepoint; a release (flags 0x1b adds event types) is
+# tagged and carries no text.
+cat >"$tmp/text.sh" <<EOF
+resize 80 24
+wait 0.3
+sendln stty -icanon -echo min 1 time 0; cat -v
+wait 0.4
+emit \\e[>25u
+sdl-key down a
+sdl-key down 1 shift
+emit \\e[>27u
+sdl-key up a shift
+wait 0.4
+send \\x03
+wait 0.2
+render visible
+quit
+EOF
+
+SDL_VIDEODRIVER=dummy "$bin" -S "$tmp/text.sh" >"$tmp/text-out.txt" 2>"$tmp/text-err.txt" || {
+	cat "$tmp/text-err.txt" >&2
+	cat "$tmp/text-out.txt" >&2
+	exit 1
+}
+
+grep -q '\^\[\[49;2;33u' "$tmp/text-out.txt" ||
+	fail "Shift+1 did not report its associated text '!' under flags 0x19"
+grep -q '\^\[\[97;;97u' "$tmp/text-out.txt" ||
+	fail "a plain key did not report its own codepoint as text"
+grep -q '\^\[\[97;2:3u' "$tmp/text-out.txt" ||
+	fail "a shifted release was not tagged (and textless) under event types"
+
+# Report event types without Report-all: a plain text key's press stays
+# text, but its release is forwarded and reported as a CSI-u key.
+cat >"$tmp/rel.sh" <<EOF
+resize 80 24
+wait 0.3
+sendln stty -icanon -echo min 1 time 0; cat -v
+wait 0.4
+emit \\e[>3u
+sdl-key down a
+sdl-key up a
+wait 0.4
+send \\x03
+wait 0.2
+render visible
+quit
+EOF
+
+SDL_VIDEODRIVER=dummy "$bin" -S "$tmp/rel.sh" >"$tmp/rel-out.txt" 2>"$tmp/rel-err.txt" || {
+	cat "$tmp/rel-err.txt" >&2
+	cat "$tmp/rel-out.txt" >&2
+	exit 1
+}
+
+grep -q '\^\[\[97;1:3u' "$tmp/rel-out.txt" ||
+	fail "a plain text key's release was not reported under event types"
+
 echo "PASS"

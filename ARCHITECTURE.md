@@ -301,12 +301,17 @@ not input and leaves a scrolled-up view where it is.
 
 A printable key also carries its **unshifted** codepoint and the shifted form
 of the same physical key; the engine uses the former as the CSI-u key number
-and the latter only to fold Shift into the legacy byte for non-letters. The
+and the latter to fold Shift into the legacy byte for non-letters, to report
+the CSI-u shifted alternate (_Report alternate keys_) and the associated text
+(_Report associated text_, the character the key would insert). The
 host's text-key shortcuts (`Ctrl+Shift+C/V/N`) name the shifted form, so the
 app matches the shortcut letter against it.
 Under _Report all keys as escape codes_ (`CSI > 8 u`) the backend resolves
 and forwards even an unmodified text key (suppressing the matching SDL text
-event), so coffer can report it and its modifier keys as key events. The flag
+event), so coffer can report it and its modifier keys as key events. Under
+_Report event types_ alone it also forwards a text key's **release** — a
+release has no text, so coffer reports it as a CSI-u key (`CSI 113;1:3u` for
+`q`) — while the press and repeat stay with the SDL text event. The flag
 stack itself is coffer's, one per screen: portty asks the engine for the
 active flags where the host must know them (text input, key resolution) and
 never keeps a copy.

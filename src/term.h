@@ -413,7 +413,9 @@ void terminal_set_output_callback(TerminalBackend *term, TerminalOutputCallback 
 // text form or must be forwarded as a key event.
 #define TERM_KITTY_DISAMBIGUATE       0x1u
 #define TERM_KITTY_REPORT_EVENT_TYPES 0x2u
+#define TERM_KITTY_REPORT_ALTERNATES  0x4u
 #define TERM_KITTY_REPORT_ALL         0x8u
+#define TERM_KITTY_REPORT_TEXT        0x10u
 
 // Key codes for special keys (match VTermKey values)
 enum
