@@ -77,7 +77,7 @@ jobs:
           # of recompiled. A stale key (moved MSYS2 root) degrades to a
           # miss+rebuild, never a break.
           path: ${{ steps.coffer-prefix.outputs.path }}
-          key: coffer-install-ucrt64-v0.23.0
+          key: coffer-install-ucrt64-v0.24.0
 
       - name: Build & install coffer
         if: steps.coffer-cache.outputs.cache-hit != 'true'
