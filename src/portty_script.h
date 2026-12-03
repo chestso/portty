@@ -61,8 +61,11 @@ typedef struct
 
     /* Synthetic key events, posted through the platform's own event queue
      * so the real SDL_EVENT_KEY_DOWN/UP path runs (NULL = unsupported).
+     * `mods` is the rest of the command line: space-separated modifier
+     * names (shift, ctrl, alt, super, caps, num), empty for none.
      * Returns false for a name the backend does not know. */
-    bool (*key_event_fn)(void *ud, const char *key, CfrKeyEvent event);
+    bool (*key_event_fn)(void *ud, const char *key, CfrKeyEvent event,
+                         const char *mods);
     void *key_event_ud;
 
     /* Synthetic drag-and-drop (NULL = unsupported). */

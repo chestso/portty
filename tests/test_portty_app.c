@@ -73,6 +73,7 @@ typedef struct
     int scroll_delta;             // last delta it was given
     TerminalBackend *scroll_term; // terminal it was asked to scroll
     TerminalBackend *overlay;     // overlay currently handed to the renderer
+    bool spawn_called;            // Ctrl+Shift+N asked for a new window
 } StubPlatState;
 
 static StubPlatState g_state = { 0 };
@@ -153,6 +154,13 @@ static void backend_scroll(PorttyBackend *self, TerminalBackend *term, int delta
     g_state.scroll_calls++;
     g_state.scroll_delta = delta;
     g_state.scroll_term = term;
+}
+
+static bool backend_spawn_new_terminal(PorttyBackend *self)
+{
+    (void)self;
+    g_state.spawn_called = true;
+    return true;
 }
 
 static void backend_set_overlay(PorttyBackend *self, TerminalBackend *overlay)
@@ -265,6 +273,7 @@ static void reset_state(void)
         .get_display_scale = backend_get_display_scale,
         .reload_fonts = backend_reload_fonts,
         .resize = backend_resize,
+        .spawn_new_terminal = backend_spawn_new_terminal,
     };
 }
 
@@ -1255,6 +1264,66 @@ static void test_shifted_key_keeps_the_unshifted_code(void)
     destroy_key_mock_term(term);
 }
 
+/* The backend forwards a text key as its unshifted code point, with Shift
+ * in the modifier mask and the shifted form alongside. The host shortcuts
+ * name the shifted form, so they must match that identity — Ctrl+Shift+N
+ * with code point 'n' and shifted 'N' still spawns a window, and
+ * Ctrl+Shift+C still copies. */
+static void test_host_shortcuts_match_the_shifted_form(void)
+{
+    reset_state();
+    TerminalBackend *term = create_key_mock_term();
+    PorttyApp app = { .term = term, .backend = &g_stub_backend };
+
+    KeyboardResult r = portty_app_handle_key_event(
+        &app, TERM_KEY_NONE, TERM_MOD_CTRL | TERM_MOD_SHIFT, 'n', 'N',
+        CFR_KEY_PRESS);
+    ASSERT_TRUE(r.handled);
+    ASSERT_TRUE(g_state.spawn_called);
+
+    terminal_process_input(term, "copy me\r\n", 9);
+    terminal_selection_start(term, 0, 0, TERM_SELECT_WORD);
+    ASSERT_TRUE(terminal_selection_active(term));
+    r = portty_app_handle_key_event(&app, TERM_KEY_NONE,
+                                    TERM_MOD_CTRL | TERM_MOD_SHIFT, 'c', 'C',
+                                    CFR_KEY_PRESS);
+    ASSERT_TRUE(r.handled);
+    ASSERT_STR_EQ(g_state.clipboard_text, "copy");
+
+    destroy_key_mock_term(term);
+}
+
+/* A held scrollback chord keeps scrolling: the repeat is the host's, and
+ * the release neither scrolls nor fires any other host action. */
+static void test_scroll_chord_repeat_keeps_scrolling(void)
+{
+    reset_state();
+    TerminalBackend *term = create_key_mock_term();
+    PorttyApp app = { .term = term, .backend = &g_stub_backend };
+
+    KeyboardResult r = portty_app_handle_key_event(
+        &app, TERM_KEY_UP, TERM_MOD_CTRL | TERM_MOD_SHIFT, 0, 0,
+        CFR_KEY_PRESS);
+    ASSERT_TRUE(r.handled);
+    ASSERT_EQ(g_state.scroll_calls, 1);
+    ASSERT_EQ(g_state.scroll_delta, 1);
+
+    r = portty_app_handle_key_event(&app, TERM_KEY_UP,
+                                    TERM_MOD_CTRL | TERM_MOD_SHIFT, 0, 0,
+                                    CFR_KEY_REPEAT);
+    ASSERT_TRUE(r.handled);
+    ASSERT_EQ(g_state.scroll_calls, 2);
+    ASSERT_EQ(g_state.scroll_delta, 1);
+
+    r = portty_app_handle_key_event(&app, TERM_KEY_UP,
+                                    TERM_MOD_CTRL | TERM_MOD_SHIFT, 0, 0,
+                                    CFR_KEY_RELEASE);
+    ASSERT_TRUE(r.handled);
+    ASSERT_EQ(g_state.scroll_calls, 2); // the release does not scroll
+
+    destroy_key_mock_term(term);
+}
+
 /* Under Report all keys as escape codes a plain text key is forwarded as
  * a key event, repeats and releases included. */
 static void test_report_all_forwards_text_keys(void)
@@ -1464,6 +1533,8 @@ int main(int argc, char *argv[])
     RUN_TEST(test_release_is_silent_without_the_flag);
     RUN_TEST(test_repeat_without_the_flag_is_a_press);
     RUN_TEST(test_shifted_key_keeps_the_unshifted_code);
+    RUN_TEST(test_host_shortcuts_match_the_shifted_form);
+    RUN_TEST(test_scroll_chord_repeat_keeps_scrolling);
     RUN_TEST(test_report_all_forwards_text_keys);
     RUN_TEST(test_ctrl_delete_resets_input_state);
     RUN_TEST(test_ctrl_shift_f8_resets_terminal);

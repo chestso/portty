@@ -412,8 +412,9 @@ static bool exec_ext(void *ud, const char *name, const char *args,
     if (strcmp(name, "sdl-key") == 0) {
         char direction[16] = { 0 };
         char key[32] = { 0 };
+        int consumed = 0;
         CfrKeyEvent event;
-        if (sscanf(buf, "%15s %31s", direction, key) != 2) {
+        if (sscanf(buf, "%15s %31s%n", direction, key, &consumed) != 2) {
             fprintf(stderr, "[%d] sdl-key: requires down|up|repeat KEY\n",
                     line);
             *fatal = true;
@@ -435,7 +436,10 @@ static bool exec_ext(void *ud, const char *name, const char *args,
             fprintf(stderr, "[%d] sdl-key: not supported\n", line);
             return true;
         }
-        if (!ext->key_event_fn(ext->key_event_ud, key, event)) {
+        const char *mods = buf + consumed;
+        while (*mods == ' ' || *mods == '\t')
+            mods++;
+        if (!ext->key_event_fn(ext->key_event_ud, key, event, mods)) {
             fprintf(stderr, "[%d] sdl-key: unknown key '%s'\n", line, key);
             *fatal = true;
             return false;

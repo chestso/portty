@@ -86,4 +86,35 @@ if grep -q '1;1:3' "$tmp/err.txt"; then
 	fail "a key event went to stderr instead of the child"
 fi
 
+# The scrollback chord is the host's: press and autorepeat scroll the view,
+# the release does not snap it back to the bottom, and no event of the chord
+# reaches the child.
+cat >"$tmp/scroll.sh" <<EOF
+resize 80 10
+wait 0.3
+sendln for i in \$(seq 1 40); do echo line-\$i; done
+wait-for line-40
+sendln stty -icanon -echo min 1 time 0; cat -v
+wait 0.4
+sdl-key down up ctrl shift
+sdl-key repeat up ctrl shift
+sdl-key up up ctrl shift
+wait 0.3
+dumpstate $tmp/scroll.json
+render visible
+quit
+EOF
+
+SDL_VIDEODRIVER=dummy "$bin" -S "$tmp/scroll.sh" >"$tmp/scroll-out.txt" 2>"$tmp/scroll-err.txt" || {
+	cat "$tmp/scroll-err.txt" >&2
+	cat "$tmp/scroll-out.txt" >&2
+	exit 1
+}
+
+grep -q '"view_offset": [1-9]' "$tmp/scroll.json" ||
+	fail "the scroll chord did not leave the view scrolled up"
+if grep -q '1;6A' "$tmp/scroll-out.txt"; then
+	fail "the scroll chord reached the child"
+fi
+
 echo "PASS"

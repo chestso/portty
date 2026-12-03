@@ -293,13 +293,17 @@ the kitty protocol's `:2`/`:3` sub-field only when the program pushed _Report
 event types_ (`CSI > 2 u`), and otherwise treats a repeat as a press and
 drops the release. The legacy encoding has a byte per key, not an event per
 key, so autorepeat must keep working in a shell that never asked for the
-protocol. A shortcut never fires on a repeat or a release: `Ctrl+Shift+C`
-copies once, on the press, and neither can pop the keyboard stack or reset
-the terminal.
+protocol. A shortcut never fires on a release: `Ctrl+Shift+C` copies once,
+on the press, and a release cannot pop the keyboard stack or reset the
+terminal. The scrollback chords (`Ctrl+Shift+Up/Down/PageUp/Down`) are the
+host's on a repeat too, so a held chord keeps scrolling; a key release is
+not input and leaves a scrolled-up view where it is.
 
 A printable key also carries its **unshifted** codepoint and the shifted form
 of the same physical key; the engine uses the former as the CSI-u key number
-and the latter only to fold Shift into the legacy byte for non-letters.
+and the latter only to fold Shift into the legacy byte for non-letters. The
+host's text-key shortcuts (`Ctrl+Shift+C/V/N`) name the shifted form, so the
+app matches the shortcut letter against it.
 Under _Report all keys as escape codes_ (`CSI > 8 u`) the backend resolves
 and forwards even an unmodified text key (suppressing the matching SDL text
 event), so coffer can report it and its modifier keys as key events. The flag

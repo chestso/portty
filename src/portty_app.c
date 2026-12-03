@@ -693,6 +693,40 @@ KeyboardResult portty_app_handle_key(PorttyApp *app, int term_key,
                                        CFR_KEY_PRESS);
 }
 
+/* A host shortcut names a text key by its shifted form (Ctrl+Shift+C).
+ * The backend forwards the unshifted code point, with Shift in the
+ * modifier mask and the shifted form of the same key alongside it; a
+ * caller that already folded Shift into the code point matches too. */
+static bool shortcut_codepoint(uint32_t codepoint, uint32_t shifted,
+                               uint32_t letter)
+{
+    return codepoint == letter || shifted == letter;
+}
+
+/* Ctrl+Shift+Up/Down and Ctrl+Shift+PageUp/Down scroll the host's
+ * scrollback on the normal screen; the child never sees them. Returns
+ * false when the chord is not a scroll chord, so the caller falls through
+ * to the child's key path. */
+static bool scroll_chord(PorttyApp *app, int term_key, int mod)
+{
+    if (!(mod & TERM_MOD_CTRL) || !(mod & TERM_MOD_SHIFT) ||
+        terminal_is_altscreen(app->term))
+        return false;
+    int delta;
+    if (term_key == TERM_KEY_PAGEUP || term_key == TERM_KEY_PAGEDOWN) {
+        int rows, cols;
+        terminal_get_dimensions(app->term, &rows, &cols);
+        delta = term_key == TERM_KEY_PAGEUP ? rows : -rows;
+    } else if (term_key == TERM_KEY_UP || term_key == TERM_KEY_DOWN) {
+        delta = term_key == TERM_KEY_UP ? 1 : -1;
+    } else {
+        return false;
+    }
+    portty_app_clear_hover(app);
+    app->backend->scroll(app->backend, app->term, delta);
+    return true;
+}
+
 KeyboardResult portty_app_handle_key_event(PorttyApp *app, int term_key,
                                            int mod, uint32_t codepoint,
                                            uint32_t shifted,
@@ -714,6 +748,13 @@ KeyboardResult portty_app_handle_key_event(PorttyApp *app, int term_key,
     }
 
     if (event != CFR_KEY_PRESS) {
+        /* A held scrollback chord keeps scrolling: the repeat belongs to
+         * the host, not the child. */
+        if (event == CFR_KEY_REPEAT && scroll_chord(app, term_key, mod)) {
+            result.force_redraw = true;
+            result.handled = true;
+            return result;
+        }
         /* Repeats and releases belong to the child and never fire a host
          * action: releasing Ctrl+Shift+C must not copy a second time,
          * releasing Ctrl+Delete must not pop the keyboard stack again, and
@@ -742,7 +783,9 @@ KeyboardResult portty_app_handle_key_event(PorttyApp *app, int term_key,
     }
 
     // Ctrl+Shift+C → copy
-    if (term_key == TERM_KEY_NONE && codepoint == 'C' && (mod & TERM_MOD_CTRL) && (mod & TERM_MOD_SHIFT)) {
+    if (term_key == TERM_KEY_NONE &&
+        shortcut_codepoint(codepoint, shifted, 'C') &&
+        (mod & TERM_MOD_CTRL) && (mod & TERM_MOD_SHIFT)) {
         if (terminal_selection_active(app->term)) {
             char *text = terminal_selection_get_text(app->term);
             if (text) {
@@ -764,32 +807,20 @@ KeyboardResult portty_app_handle_key_event(PorttyApp *app, int term_key,
         app_release_selection_pause(app);
 
     // Ctrl+Shift+V → paste
-    if (term_key == TERM_KEY_NONE && codepoint == 'V' && (mod & TERM_MOD_CTRL) && (mod & TERM_MOD_SHIFT)) {
+    if (term_key == TERM_KEY_NONE &&
+        shortcut_codepoint(codepoint, shifted, 'V') &&
+        (mod & TERM_MOD_CTRL) && (mod & TERM_MOD_SHIFT)) {
         portty_app_paste_clipboard(app);
         result.handled = true;
         return result;
     }
 
-    // Ctrl+Shift+PageUp/Down: scrollback navigation (normal screen only)
-    if ((mod & TERM_MOD_CTRL) && (mod & TERM_MOD_SHIFT) && !terminal_is_altscreen(app->term)) {
-        if (term_key == TERM_KEY_PAGEUP || term_key == TERM_KEY_PAGEDOWN) {
-            portty_app_clear_hover(app);
-            int rows, cols;
-            terminal_get_dimensions(app->term, &rows, &cols);
-            app->backend->scroll(app->backend, app->term,
-                                 term_key == TERM_KEY_PAGEUP ? rows : -rows);
-            result.force_redraw = true;
-            result.handled = true;
-            return result;
-        }
-        if (term_key == TERM_KEY_UP || term_key == TERM_KEY_DOWN) {
-            portty_app_clear_hover(app);
-            app->backend->scroll(app->backend, app->term,
-                                 term_key == TERM_KEY_UP ? 1 : -1);
-            result.force_redraw = true;
-            result.handled = true;
-            return result;
-        }
+    // Ctrl+Shift+PageUp/Down and Ctrl+Shift+Up/Down: scrollback navigation
+    // (normal screen only)
+    if (scroll_chord(app, term_key, mod)) {
+        result.force_redraw = true;
+        result.handled = true;
+        return result;
     }
 
     // Ctrl+Shift+F6 → diagnostics report in the internal pager
@@ -830,7 +861,9 @@ KeyboardResult portty_app_handle_key_event(PorttyApp *app, int term_key,
     }
 
     // Ctrl+Shift+N → spawn a new terminal window in the shell's CWD
-    if (term_key == TERM_KEY_NONE && codepoint == 'N' && (mod & TERM_MOD_CTRL) && (mod & TERM_MOD_SHIFT)) {
+    if (term_key == TERM_KEY_NONE &&
+        shortcut_codepoint(codepoint, shifted, 'N') &&
+        (mod & TERM_MOD_CTRL) && (mod & TERM_MOD_SHIFT)) {
         app->backend->spawn_new_terminal(app->backend);
         result.handled = true;
         return result;

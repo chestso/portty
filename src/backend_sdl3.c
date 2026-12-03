@@ -2823,8 +2823,10 @@ static const struct
 /* Post a key event to the platform queue, so the loop runs its own
  * SDL_EVENT_KEY_DOWN/UP case rather than calling the handler directly. A
  * repeat is a key-down with the repeat flag, which is how SDL reports
- * autorepeat. */
-static bool sdl3_script_key_event(void *ud, const char *name, CfrKeyEvent event)
+ * autorepeat. `mods` names the held modifiers (shift, ctrl, alt, super,
+ * caps, num); empty leaves the platform's current modifier state. */
+static bool sdl3_script_key_event(void *ud, const char *name, CfrKeyEvent event,
+                                  const char *mods)
 {
     Sdl3BackendData *d = ud;
     size_t i;
@@ -2835,13 +2837,37 @@ static bool sdl3_script_key_event(void *ud, const char *name, CfrKeyEvent event)
     if (i == sizeof(script_keys) / sizeof(script_keys[0]))
         return false;
 
+    SDL_Keymod mod = SDL_GetModState();
+    if (mods && mods[0]) {
+        mod = SDL_KMOD_NONE;
+        char buf[128];
+        snprintf(buf, sizeof(buf), "%s", mods);
+        for (char *tok = strtok(buf, " \t"); tok; tok = strtok(NULL, " \t")) {
+            if (strcmp(tok, "shift") == 0)
+                mod |= SDL_KMOD_SHIFT;
+            else if (strcmp(tok, "ctrl") == 0)
+                mod |= SDL_KMOD_CTRL;
+            else if (strcmp(tok, "alt") == 0)
+                mod |= SDL_KMOD_ALT;
+            else if (strcmp(tok, "super") == 0)
+                mod |= SDL_KMOD_GUI;
+            else if (strcmp(tok, "caps") == 0)
+                mod |= SDL_KMOD_CAPS;
+            else if (strcmp(tok, "num") == 0)
+                mod |= SDL_KMOD_NUM;
+            else
+                return false;
+        }
+        SDL_SetModState(mod);
+    }
+
     SDL_Event ev;
     SDL_zero(ev);
     ev.type = event == CFR_KEY_RELEASE ? SDL_EVENT_KEY_UP : SDL_EVENT_KEY_DOWN;
     ev.key.windowID = d->window ? SDL_GetWindowID(d->window) : 0;
     ev.key.scancode = script_keys[i].scancode;
     ev.key.key = script_keys[i].key;
-    ev.key.mod = SDL_GetModState();
+    ev.key.mod = mod;
     ev.key.down = event != CFR_KEY_RELEASE;
     ev.key.repeat = event == CFR_KEY_REPEAT;
     SDL_PushEvent(&ev);
@@ -2939,7 +2965,11 @@ static void sdl_dispatch_key(Sdl3BackendData *d, RendererSdl3Data *rend,
     } else if (result.force_redraw) {
         terminal_mark_dirty(term);
     } else if (result.handled || result.len > 0) {
-        sdl3_input_side_effects(d, rend, term);
+        /* A release is not input: it must not snap a scrollback view back
+         * to the bottom. The legacy encoding drops it, and even with
+         * `Report event types` the child only learns the key came up. */
+        if (event != CFR_KEY_RELEASE)
+            sdl3_input_side_effects(d, rend, term);
         if (result.len > 0 && !result.handled && d->pty) {
             ssize_t written = pty_write(d->pty, result.data, result.len);
             if (written < 0)
