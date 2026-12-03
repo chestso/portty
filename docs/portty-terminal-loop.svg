@@ -1,0 +1,155 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1700" height="1600" viewBox="0 0 1700 1600">
+<defs>
+<marker id="3978a8" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#3978a8"/></marker>
+<marker id="4d8757" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#4d8757"/></marker>
+</defs>
+<rect width="1700" height="1600" fill="#fcfcfb"/>
+<text x="60" y="48" font-family="DejaVu Sans" font-size="28" fill="#20262b" font-weight="bold" text-anchor="start">How a terminal works: one keystroke, one round trip</text>
+<text x="60" y="76" font-family="DejaVu Sans" font-size="15" fill="#5b6670" font-weight="normal" text-anchor="start">portty owns the window and the PTY · coffer owns key encoding and the terminal screen model</text>
+<text x="60" y="119" font-family="DejaVu Sans Mono" font-size="15" fill="#3978a8" font-weight="bold" text-anchor="start">INPUT  ·  KEYBOARD → APPLICATION</text>
+<rect x="60" y="150" width="200" height="170" rx="14" fill="#f1f3f4" stroke="#aab3b9" stroke-width="1.6"/>
+<text x="80" y="180" font-family="DejaVu Sans" font-size="18" fill="#20262b" font-weight="bold" text-anchor="start">YOU</text>
+<rect x="94" y="202" width="132" height="58" rx="9" fill="#ffffff" stroke="#87939b" stroke-width="1.6"/>
+<text x="160" y="239" font-family="DejaVu Sans Mono" font-size="21" fill="#20262b" font-weight="bold" text-anchor="middle">Ctrl + A</text>
+<text x="160" y="292" font-family="DejaVu Sans" font-size="14" fill="#5b6670" font-weight="normal" text-anchor="middle">press a key</text>
+<rect x="330" y="135" width="320" height="200" rx="14" fill="#eef4fb" stroke="#7ba7d7" stroke-width="1.6"/>
+<text x="352" y="166" font-family="DejaVu Sans" font-size="18" fill="#20262b" font-weight="bold" text-anchor="start">PORTTY + SDL3</text>
+<text x="352" y="189" font-family="DejaVu Sans" font-size="13" fill="#5b6670" font-weight="normal" text-anchor="start">window + input</text>
+<text x="352" y="221" font-family="DejaVu Sans" font-size="14" fill="#20262b" font-weight="normal" text-anchor="start">receives key + modifiers</text>
+<text x="352" y="248" font-family="DejaVu Sans" font-size="14" fill="#20262b" font-weight="normal" text-anchor="start">handles its own shortcuts</text>
+<text x="352" y="275" font-family="DejaVu Sans" font-size="14" fill="#20262b" font-weight="normal" text-anchor="start">passes the key’s identity on</text>
+<text x="352" y="311" font-family="DejaVu Sans" font-size="13" fill="#3978a8" font-weight="normal" text-anchor="start">plain text can bypass coffer</text>
+<rect x="720" y="135" width="280" height="200" rx="14" fill="#f3eefb" stroke="#9a7cc4" stroke-width="1.6"/>
+<text x="742" y="166" font-family="DejaVu Sans" font-size="18" fill="#20262b" font-weight="bold" text-anchor="start">COFFER</text>
+<text x="742" y="189" font-family="DejaVu Sans" font-size="13" fill="#5b6670" font-weight="normal" text-anchor="start">keyboard encoder</text>
+<text x="742" y="224" font-family="DejaVu Sans" font-size="14" fill="#20262b" font-weight="normal" text-anchor="start">key + modifiers + event</text>
+<text x="742" y="251" font-family="DejaVu Sans Mono" font-size="15" fill="#20262b" font-weight="normal" text-anchor="start">→ bytes for the app</text>
+<text x="742" y="288" font-family="DejaVu Sans" font-size="14" fill="#5b6670" font-weight="normal" text-anchor="start">Legacy by default</text>
+<text x="742" y="313" font-family="DejaVu Sans" font-size="14" fill="#5b6670" font-weight="normal" text-anchor="start">Kitty if the app enables it</text>
+<rect x="1070" y="300" width="250" height="540" rx="14" fill="#fff7e7" stroke="#d6a84d" stroke-width="1.6"/>
+<text x="1092" y="335" font-family="DejaVu Sans" font-size="18" fill="#20262b" font-weight="bold" text-anchor="start">PTY</text>
+<text x="1092" y="359" font-family="DejaVu Sans" font-size="13" fill="#5b6670" font-weight="normal" text-anchor="start">the kernel’s terminal</text>
+<text x="1195" y="403" font-family="DejaVu Sans" font-size="15" fill="#20262b" font-weight="bold" text-anchor="middle">two-way byte pipe</text>
+<text x="1195" y="442" font-family="DejaVu Sans" font-size="13" fill="#5b6670" font-weight="normal" text-anchor="middle">master side</text>
+<text x="1195" y="465" font-family="DejaVu Sans" font-size="14" fill="#20262b" font-weight="normal" text-anchor="middle">portty reads + writes</text>
+<text x="1195" y="507" font-family="DejaVu Sans" font-size="13" fill="#5b6670" font-weight="normal" text-anchor="middle">slave side</text>
+<text x="1195" y="530" font-family="DejaVu Sans" font-size="14" fill="#20262b" font-weight="normal" text-anchor="middle">the app’s tty</text>
+<line x1="1094" y1="561" x2="1296" y2="561" stroke="#dfc995"/>
+<text x="1094" y="593" font-family="DejaVu Sans" font-size="14" fill="#20262b" font-weight="normal" text-anchor="start">also carries:</text>
+<text x="1094" y="621" font-family="DejaVu Sans" font-size="14" fill="#20262b" font-weight="normal" text-anchor="start">• window size</text>
+<text x="1094" y="649" font-family="DejaVu Sans" font-size="14" fill="#20262b" font-weight="normal" text-anchor="start">• line discipline</text>
+<text x="1094" y="677" font-family="DejaVu Sans" font-size="14" fill="#20262b" font-weight="normal" text-anchor="start">• signals / job control</text>
+<text x="1195" y="751" font-family="DejaVu Sans" font-size="15" fill="#5b6670" font-weight="normal" text-anchor="middle">not a screen</text>
+<text x="1195" y="777" font-family="DejaVu Sans" font-size="15" fill="#5b6670" font-weight="normal" text-anchor="middle">not pixels</text>
+<rect x="1390" y="320" width="250" height="320" rx="14" fill="#fff0e8" stroke="#d8956a" stroke-width="1.6"/>
+<text x="1412" y="352" font-family="DejaVu Sans" font-size="18" fill="#20262b" font-weight="bold" text-anchor="start">TERMINAL APP</text>
+<text x="1412" y="376" font-family="DejaVu Sans" font-size="13" fill="#5b6670" font-weight="normal" text-anchor="start">shell · vim · helix</text>
+<text x="1412" y="414" font-family="DejaVu Sans" font-size="14" fill="#20262b" font-weight="bold" text-anchor="start">1  decode stdin bytes</text>
+<text x="1412" y="440" font-family="DejaVu Sans" font-size="12.5" fill="#5b6670" font-weight="normal" text-anchor="start">shell line editor / TUI parser</text>
+<text x="1412" y="464" font-family="DejaVu Sans" font-size="12.5" fill="#5b6670" font-weight="normal" text-anchor="start">recognizes Legacy / Kitty keys</text>
+<text x="1412" y="504" font-family="DejaVu Sans" font-size="14" fill="#20262b" font-weight="bold" text-anchor="start">2  perform an action</text>
+<text x="1412" y="529" font-family="DejaVu Sans" font-size="12.5" fill="#5b6670" font-weight="normal" text-anchor="start">insert · move · run · quit</text>
+<text x="1412" y="568" font-family="DejaVu Sans" font-size="14" fill="#20262b" font-weight="bold" text-anchor="start">3  write new screen output</text>
+<text x="1412" y="593" font-family="DejaVu Sans" font-size="12.5" fill="#5b6670" font-weight="normal" text-anchor="start">text + escape sequences</text>
+<text x="1412" y="617" font-family="DejaVu Sans" font-size="12.5" fill="#5b6670" font-weight="normal" text-anchor="start">stdout or stderr</text>
+<path d="M 260 235 H 330" fill="none" stroke="#3978a8" stroke-width="2.2" marker-end="url(#3978a8)"/>
+<rect x="246.1" y="204" width="97.80000000000001" height="20" rx="4" fill="#fcfcfb"/>
+<text x="295" y="216" font-family="DejaVu Sans" font-size="13" fill="#3978a8" font-weight="normal" text-anchor="middle">1  key event</text>
+<path d="M 650 235 H 720" fill="none" stroke="#3978a8" stroke-width="2.2" marker-end="url(#3978a8)"/>
+<rect x="639.675" y="204" width="90.65" height="20" rx="4" fill="#fcfcfb"/>
+<text x="685" y="216" font-family="DejaVu Sans" font-size="13" fill="#3978a8" font-weight="normal" text-anchor="middle">2  identity</text>
+<path d="M 1000 235 H 1195 V 300" fill="none" stroke="#3978a8" stroke-width="2.2" marker-end="url(#3978a8)"/>
+<rect x="1031.8" y="204" width="126.4" height="20" rx="4" fill="#fcfcfb"/>
+<text x="1095" y="216" font-family="DejaVu Sans" font-size="13" fill="#3978a8" font-weight="normal" text-anchor="middle">3  encoded bytes</text>
+<path d="M 490 335 V 380 H 1070" fill="none" stroke="#3978a8" stroke-width="2.2" stroke-dasharray="7 5" marker-end="url(#3978a8)"/>
+<rect x="617.45" y="354" width="255.10000000000002" height="20" rx="4" fill="#fcfcfb"/>
+<text x="745" y="366" font-family="DejaVu Sans" font-size="13" fill="#3978a8" font-weight="normal" text-anchor="middle">plain text: UTF-8, no key encoding</text>
+<path d="M 1320 414 H 1390" fill="none" stroke="#3978a8" stroke-width="2.2" marker-end="url(#3978a8)"/>
+<rect x="1320.4" y="384" width="69.2" height="20" rx="4" fill="#fcfcfb"/>
+<text x="1355" y="396" font-family="DejaVu Sans" font-size="13" fill="#3978a8" font-weight="normal" text-anchor="middle">4  stdin</text>
+<text x="60" y="628" font-family="DejaVu Sans Mono" font-size="15" fill="#4d8757" font-weight="bold" text-anchor="start">OUTPUT  ·  APPLICATION → SCREEN</text>
+<rect x="720" y="650" width="280" height="180" rx="14" fill="#f3eefb" stroke="#9a7cc4" stroke-width="1.6"/>
+<text x="742" y="681" font-family="DejaVu Sans" font-size="18" fill="#20262b" font-weight="bold" text-anchor="start">COFFER</text>
+<text x="742" y="704" font-family="DejaVu Sans" font-size="13" fill="#5b6670" font-weight="normal" text-anchor="start">terminal / VT engine</text>
+<text x="742" y="737" font-family="DejaVu Sans" font-size="14" fill="#20262b" font-weight="normal" text-anchor="start">parses the app’s output</text>
+<text x="742" y="764" font-family="DejaVu Sans" font-size="14" fill="#20262b" font-weight="normal" text-anchor="start">updates cells + cursor</text>
+<text x="742" y="791" font-family="DejaVu Sans" font-size="14" fill="#20262b" font-weight="normal" text-anchor="start">+ scrollback</text>
+<text x="860" y="818" font-family="DejaVu Sans" font-size="12.5" fill="#5b6670" font-weight="normal" text-anchor="middle">a screen model, not pixels</text>
+<rect x="330" y="650" width="320" height="180" rx="14" fill="#eef7ee" stroke="#83ae79" stroke-width="1.6"/>
+<text x="352" y="681" font-family="DejaVu Sans" font-size="18" fill="#20262b" font-weight="bold" text-anchor="start">PORTTY</text>
+<text x="352" y="704" font-family="DejaVu Sans" font-size="13" fill="#5b6670" font-weight="normal" text-anchor="start">renderer + fonts</text>
+<text x="352" y="737" font-family="DejaVu Sans" font-size="14" fill="#20262b" font-weight="normal" text-anchor="start">reads the visible cells</text>
+<text x="352" y="764" font-family="DejaVu Sans" font-size="14" fill="#20262b" font-weight="normal" text-anchor="start">shapes + rasterizes glyphs</text>
+<text x="352" y="791" font-family="DejaVu Sans" font-size="14" fill="#20262b" font-weight="normal" text-anchor="start">draws text, cursor, images</text>
+<text x="490" y="818" font-family="DejaVu Sans" font-size="12.5" fill="#5b6670" font-weight="normal" text-anchor="middle">presents through SDL3 GPU</text>
+<rect x="60" y="665" width="200" height="150" rx="14" fill="#f1f3f4" stroke="#aab3b9" stroke-width="1.6"/>
+<text x="80" y="695" font-family="DejaVu Sans" font-size="18" fill="#20262b" font-weight="bold" text-anchor="start">YOU SEE TEXT</text>
+<rect x="82" y="715" width="156" height="68" rx="5" fill="#263039" stroke="#263039" stroke-width="1.6"/>
+<text x="94" y="740" font-family="DejaVu Sans Mono" font-size="14" fill="#d8e7dc" font-weight="normal" text-anchor="start">$ ls</text>
+<text x="94" y="764" font-family="DejaVu Sans Mono" font-size="14" fill="#ffffff" font-weight="normal" text-anchor="start">README.md</text>
+<text x="160" y="804" font-family="DejaVu Sans" font-size="12.5" fill="#5b6670" font-weight="normal" text-anchor="middle">a new frame</text>
+<path d="M 1390 590 H 1320" fill="none" stroke="#4d8757" stroke-width="2.2" marker-end="url(#4d8757)"/>
+<rect x="1316.825" y="560" width="76.35000000000001" height="20" rx="4" fill="#fcfcfb"/>
+<text x="1355" y="572" font-family="DejaVu Sans" font-size="13" fill="#4d8757" font-weight="normal" text-anchor="middle">5  output</text>
+<path d="M 1070 740 H 1000" fill="none" stroke="#4d8757" stroke-width="2.2" marker-end="url(#4d8757)"/>
+<rect x="1000.4" y="709" width="69.2" height="20" rx="4" fill="#fcfcfb"/>
+<text x="1035" y="721" font-family="DejaVu Sans" font-size="13" fill="#4d8757" font-weight="normal" text-anchor="middle">6  bytes</text>
+<path d="M 720 740 H 650" fill="none" stroke="#4d8757" stroke-width="2.2" marker-end="url(#4d8757)"/>
+<rect x="661.125" y="709" width="47.75" height="20" rx="4" fill="#fcfcfb"/>
+<text x="685" y="721" font-family="DejaVu Sans" font-size="13" fill="#4d8757" font-weight="normal" text-anchor="middle">cells</text>
+<path d="M 330 740 H 260" fill="none" stroke="#4d8757" stroke-width="2.2" marker-end="url(#4d8757)"/>
+<rect x="256.825" y="709" width="76.35000000000001" height="20" rx="4" fill="#fcfcfb"/>
+<text x="295" y="721" font-family="DejaVu Sans" font-size="13" fill="#4d8757" font-weight="normal" text-anchor="middle">7  pixels</text>
+<rect x="60" y="900" width="500" height="160" rx="14" fill="#fdeeee" stroke="#cf8a8a" stroke-width="1.6"/>
+<text x="82" y="932" font-family="DejaVu Sans" font-size="18" fill="#20262b" font-weight="bold" text-anchor="start">LEGACY KEYBOARD  ·  default</text>
+<text x="82" y="965" font-family="DejaVu Sans" font-size="14" fill="#20262b" font-weight="normal" text-anchor="start">simple bytes + classic xterm sequences</text>
+<text x="82" y="997" font-family="DejaVu Sans Mono" font-size="15" fill="#20262b" font-weight="normal" text-anchor="start">Ctrl+A → 0x01      Up → ESC[A</text>
+<text x="82" y="1030" font-family="DejaVu Sans" font-size="13.5" fill="#5b6670" font-weight="normal" text-anchor="start">no key-release events</text>
+<rect x="600" y="900" width="500" height="160" rx="14" fill="#f3eefb" stroke="#9a7cc4" stroke-width="1.6"/>
+<text x="622" y="932" font-family="DejaVu Sans" font-size="18" fill="#20262b" font-weight="bold" text-anchor="start">KITTY KEYBOARD  ·  app opts in</text>
+<text x="622" y="965" font-family="DejaVu Sans" font-size="14" fill="#20262b" font-weight="normal" text-anchor="start">structured CSI-u key events</text>
+<text x="622" y="997" font-family="DejaVu Sans Mono" font-size="15" fill="#20262b" font-weight="normal" text-anchor="start">Ctrl+A → ESC[97;5u</text>
+<text x="622" y="1030" font-family="DejaVu Sans" font-size="13.5" fill="#5b6670" font-weight="normal" text-anchor="start">can add repeat / release / associated text</text>
+<rect x="1140" y="900" width="500" height="160" rx="14" fill="#eef4fb" stroke="#7ba7d7" stroke-width="1.6"/>
+<text x="1162" y="932" font-family="DejaVu Sans" font-size="18" fill="#20262b" font-weight="bold" text-anchor="start">THE BIG IDEA</text>
+<text x="1162" y="965" font-family="DejaVu Sans" font-size="14.5" fill="#20262b" font-weight="normal" text-anchor="start">your key → bytes → app</text>
+<text x="1162" y="992" font-family="DejaVu Sans" font-size="14.5" fill="#20262b" font-weight="normal" text-anchor="start">app output → screen model → pixels</text>
+<text x="1162" y="1025" font-family="DejaVu Sans" font-size="13.5" fill="#5b6670" font-weight="normal" text-anchor="start">The app talks only to the PTY — never</text>
+<text x="1162" y="1048" font-family="DejaVu Sans" font-size="13.5" fill="#5b6670" font-weight="normal" text-anchor="start">directly to your keyboard or window.</text>
+<text x="60" y="1102" font-family="DejaVu Sans Mono" font-size="15" fill="#5b6670" font-weight="bold" text-anchor="start">SMALL GLOSSARY</text>
+<rect x="60" y="1125" width="1580" height="130" rx="10" fill="#eef4fb" stroke="#9cb9ce" stroke-width="1.6"/>
+<text x="82" y="1154" font-family="DejaVu Sans" font-size="18" fill="#20262b" font-weight="bold" text-anchor="start">HOW THEY FIT TOGETHER</text>
+<text x="82" y="1187" font-family="DejaVu Sans Mono" font-size="14" fill="#20262b" font-weight="normal" text-anchor="start">input:   keyboard → PTY master → PTY slave (the app’s tty + line discipline) → stdin (fd 0)</text>
+<text x="82" y="1215" font-family="DejaVu Sans Mono" font-size="14" fill="#20262b" font-weight="normal" text-anchor="start">output:  stdout (fd 1) + stderr (fd 2) → same PTY slave → PTY master → coffer → screen</text>
+<text x="82" y="1243" font-family="DejaVu Sans" font-size="13" fill="#5b6670" font-weight="normal" text-anchor="start">All three standard streams normally refer to that same tty; redirection can replace any of them.</text>
+<rect x="60" y="1280" width="500" height="130" rx="10" fill="#f4f5f5" stroke="#bcc4c8" stroke-width="1.6"/>
+<text x="80" y="1309" font-family="DejaVu Sans" font-size="18" fill="#20262b" font-weight="bold" text-anchor="start">PTY</text>
+<text x="80" y="1339" font-family="DejaVu Sans" font-size="13.2" fill="#5b6670" font-weight="normal" text-anchor="start">Pseudo-terminal: a kernel-created master/slave pair.</text>
+<text x="80" y="1362" font-family="DejaVu Sans" font-size="13.2" fill="#5b6670" font-weight="normal" text-anchor="start">Portty uses the master; the app uses the slave.</text>
+<text x="80" y="1385" font-family="DejaVu Sans" font-size="13.2" fill="#5b6670" font-weight="normal" text-anchor="start">The slave is the app’s tty, with a line discipline.</text>
+<rect x="600" y="1280" width="500" height="130" rx="10" fill="#f4f5f5" stroke="#bcc4c8" stroke-width="1.6"/>
+<text x="620" y="1309" font-family="DejaVu Sans" font-size="18" fill="#20262b" font-weight="bold" text-anchor="start">TTY</text>
+<text x="620" y="1339" font-family="DejaVu Sans" font-size="13.2" fill="#5b6670" font-weight="normal" text-anchor="start">“Terminal device”, from teletype.</text>
+<text x="620" y="1362" font-family="DejaVu Sans" font-size="13.2" fill="#5b6670" font-weight="normal" text-anchor="start">Here, the PTY slave. The app’s standard streams</text>
+<text x="620" y="1385" font-family="DejaVu Sans" font-size="13.2" fill="#5b6670" font-weight="normal" text-anchor="start">normally refer to this same tty.</text>
+<rect x="1140" y="1280" width="500" height="130" rx="10" fill="#f4f5f5" stroke="#bcc4c8" stroke-width="1.6"/>
+<text x="1160" y="1309" font-family="DejaVu Sans" font-size="18" fill="#20262b" font-weight="bold" text-anchor="start">LINE DISCIPLINE</text>
+<text x="1160" y="1339" font-family="DejaVu Sans" font-size="13.2" fill="#5b6670" font-weight="normal" text-anchor="start">Kernel processing on the tty, between app and master:</text>
+<text x="1160" y="1362" font-family="DejaVu Sans" font-size="13.2" fill="#5b6670" font-weight="normal" text-anchor="start">echo, line buffering, newline mapping, Ctrl+C → SIGINT.</text>
+<text x="1160" y="1385" font-family="DejaVu Sans" font-size="13.2" fill="#5b6670" font-weight="normal" text-anchor="start">Raw mode lets a TUI read key bytes directly.</text>
+<rect x="60" y="1430" width="500" height="130" rx="10" fill="#f4f5f5" stroke="#bcc4c8" stroke-width="1.6"/>
+<text x="80" y="1459" font-family="DejaVu Sans" font-size="18" fill="#20262b" font-weight="bold" text-anchor="start">STDIN</text>
+<text x="80" y="1489" font-family="DejaVu Sans" font-size="13.2" fill="#5b6670" font-weight="normal" text-anchor="start">File descriptor 0: the app’s input stream.</text>
+<text x="80" y="1512" font-family="DejaVu Sans" font-size="13.2" fill="#5b6670" font-weight="normal" text-anchor="start">Normally reads keyboard bytes from the app’s tty</text>
+<text x="80" y="1535" font-family="DejaVu Sans" font-size="13.2" fill="#5b6670" font-weight="normal" text-anchor="start">(the PTY slave); redirection can replace it.</text>
+<rect x="600" y="1430" width="500" height="130" rx="10" fill="#f4f5f5" stroke="#bcc4c8" stroke-width="1.6"/>
+<text x="620" y="1459" font-family="DejaVu Sans" font-size="18" fill="#20262b" font-weight="bold" text-anchor="start">STDOUT</text>
+<text x="620" y="1489" font-family="DejaVu Sans" font-size="13.2" fill="#5b6670" font-weight="normal" text-anchor="start">File descriptor 1: normal program output.</text>
+<text x="620" y="1512" font-family="DejaVu Sans" font-size="13.2" fill="#5b6670" font-weight="normal" text-anchor="start">Normally writes text + control sequences to the</text>
+<text x="620" y="1535" font-family="DejaVu Sans" font-size="13.2" fill="#5b6670" font-weight="normal" text-anchor="start">same tty; redirection can send them elsewhere.</text>
+<rect x="1140" y="1430" width="500" height="130" rx="10" fill="#f4f5f5" stroke="#bcc4c8" stroke-width="1.6"/>
+<text x="1160" y="1459" font-family="DejaVu Sans" font-size="18" fill="#20262b" font-weight="bold" text-anchor="start">STDERR</text>
+<text x="1160" y="1489" font-family="DejaVu Sans" font-size="13.2" fill="#5b6670" font-weight="normal" text-anchor="start">File descriptor 2: errors and diagnostics.</text>
+<text x="1160" y="1512" font-family="DejaVu Sans" font-size="13.2" fill="#5b6670" font-weight="normal" text-anchor="start">Normally writes to that same tty, so it appears with</text>
+<text x="1160" y="1535" font-family="DejaVu Sans" font-size="13.2" fill="#5b6670" font-weight="normal" text-anchor="start">stdout, but it can be redirected independently.</text>
+</svg>
