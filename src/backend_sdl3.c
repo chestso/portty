@@ -2818,6 +2818,17 @@ static const struct
     { "f10", SDLK_F10, SDL_SCANCODE_F10 },
     { "f11", SDLK_F11, SDL_SCANCODE_F11 },
     { "f12", SDLK_F12, SDL_SCANCODE_F12 },
+    { "lshift", SDLK_LSHIFT, SDL_SCANCODE_LSHIFT },
+    { "rshift", SDLK_RSHIFT, SDL_SCANCODE_RSHIFT },
+    { "lctrl", SDLK_LCTRL, SDL_SCANCODE_LCTRL },
+    { "rctrl", SDLK_RCTRL, SDL_SCANCODE_RCTRL },
+    { "lalt", SDLK_LALT, SDL_SCANCODE_LALT },
+    { "ralt", SDLK_RALT, SDL_SCANCODE_RALT },
+    { "lsuper", SDLK_LGUI, SDL_SCANCODE_LGUI },
+    { "rsuper", SDLK_RGUI, SDL_SCANCODE_RGUI },
+    { "capslock", SDLK_CAPSLOCK, SDL_SCANCODE_CAPSLOCK },
+    { "numlock", SDLK_NUMLOCKCLEAR, SDL_SCANCODE_NUMLOCKCLEAR },
+    { "scrolllock", SDLK_SCROLLLOCK, SDL_SCANCODE_SCROLLLOCK },
 };
 
 /* Post a key event to the platform queue, so the loop runs its own
@@ -2904,6 +2915,36 @@ static bool keypad_is_text(int term_key)
     }
 }
 
+/* Modifier and lock keys: the engine reports these only under `Report all
+ * keys as escape codes`. Without that flag a bare press encodes nothing, so
+ * it is not input and must not trigger the input side effects (the
+ * scrollback snap). Mirrors the engine's modifier-key set. */
+static bool modifier_or_lock_key(int term_key)
+{
+    switch (term_key) {
+    case TERM_KEY_LEFT_SHIFT:
+    case TERM_KEY_LEFT_CONTROL:
+    case TERM_KEY_LEFT_ALT:
+    case TERM_KEY_LEFT_SUPER:
+    case TERM_KEY_LEFT_HYPER:
+    case TERM_KEY_LEFT_META:
+    case TERM_KEY_RIGHT_SHIFT:
+    case TERM_KEY_RIGHT_CONTROL:
+    case TERM_KEY_RIGHT_ALT:
+    case TERM_KEY_RIGHT_SUPER:
+    case TERM_KEY_RIGHT_HYPER:
+    case TERM_KEY_RIGHT_META:
+    case TERM_KEY_ISO_LEVEL3_SHIFT:
+    case TERM_KEY_ISO_LEVEL5_SHIFT:
+    case TERM_KEY_CAPS_LOCK:
+    case TERM_KEY_SCROLL_LOCK:
+    case TERM_KEY_NUM_LOCK:
+        return true;
+    default:
+        return false;
+    }
+}
+
 /* Resolve an SDL key event to the identity portty forwards to the child: a
  * mapped functional key, or a printable key code and its shifted form.
  * Plain text keys resolve to nothing — their text arrives as
@@ -2922,6 +2963,8 @@ static bool sdl_resolve_key(const SDL_KeyboardEvent *ev, bool report_all,
         if (key_map[i].sdl_key == (int)ev->key) {
             if (keypad_is_text(key_map[i].term_key) && !report_all &&
                 !text_release && !(ev->mod & (SDL_KMOD_CTRL | SDL_KMOD_ALT)))
+                return false;
+            if (modifier_or_lock_key(key_map[i].term_key) && !report_all)
                 return false;
             *term_key = key_map[i].term_key;
             return true;

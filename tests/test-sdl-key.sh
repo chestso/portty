@@ -178,4 +178,72 @@ SDL_VIDEODRIVER=dummy "$bin" -S "$tmp/rel.sh" >"$tmp/rel-out.txt" 2>"$tmp/rel-er
 grep -q '\^\[\[97;1:3u' "$tmp/rel-out.txt" ||
 	fail "a plain text key's release was not reported under event types"
 
+# A bare modifier press is not input: without `Report all keys as escape
+# codes` the engine encodes nothing for it, so a scrolled-up view stays put.
+cat >"$tmp/mod.sh" <<EOF
+resize 80 10
+wait 0.3
+sendln for i in \$(seq 1 40); do echo line-\$i; done
+wait-for line-40
+sendln stty -icanon -echo min 1 time 0; cat -v
+wait 0.4
+sdl-key down up ctrl shift
+sdl-key up up ctrl shift
+wait 0.2
+dumpstate $tmp/mod-before.json
+sdl-key down lctrl
+sdl-key up lctrl
+sdl-key down lshift
+sdl-key up lshift
+wait 0.2
+dumpstate $tmp/mod-after.json
+quit
+EOF
+
+SDL_VIDEODRIVER=dummy "$bin" -S "$tmp/mod.sh" >"$tmp/mod-out.txt" 2>"$tmp/mod-err.txt" || {
+	cat "$tmp/mod-err.txt" >&2
+	cat "$tmp/mod-out.txt" >&2
+	exit 1
+}
+
+grep -q '"view_offset": [1-9]' "$tmp/mod-before.json" ||
+	fail "the scroll chord did not leave the view scrolled up"
+grep -q '"view_offset": [1-9]' "$tmp/mod-after.json" ||
+	fail "a bare modifier press snapped the scrollback view to the bottom"
+
+# Under `Report all keys as escape codes` a bare modifier IS input: it
+# reaches the child as a CSI-u key and snaps the view to the bottom.
+cat >"$tmp/modall.sh" <<EOF
+resize 80 10
+wait 0.3
+sendln for i in \$(seq 1 40); do echo line-\$i; done
+wait-for line-40
+sendln stty -icanon -echo min 1 time 0; cat -v
+wait 0.4
+emit \\e[>8u
+sdl-key down up ctrl shift
+sdl-key up up ctrl shift
+wait 0.2
+dumpstate $tmp/modall-before.json
+sdl-key down lctrl ctrl
+sdl-key up lctrl ctrl
+wait 0.2
+dumpstate $tmp/modall-after.json
+render visible
+quit
+EOF
+
+SDL_VIDEODRIVER=dummy "$bin" -S "$tmp/modall.sh" >"$tmp/modall-out.txt" 2>"$tmp/modall-err.txt" || {
+	cat "$tmp/modall-err.txt" >&2
+	cat "$tmp/modall-out.txt" >&2
+	exit 1
+}
+
+grep -q '"view_offset": [1-9]' "$tmp/modall-before.json" ||
+	fail "the scroll chord did not leave the view scrolled up"
+grep -q '"view_offset": 0' "$tmp/modall-after.json" ||
+	fail "a report-all modifier press did not snap the view to the bottom"
+grep -q '57442' "$tmp/modall-out.txt" ||
+	fail "the report-all modifier press never reached the child"
+
 echo "PASS"
