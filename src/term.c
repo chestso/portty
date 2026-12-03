@@ -310,12 +310,13 @@ void terminal_send_key_event(TerminalBackend *term, int key, int mod,
     term->send_key_event(term, key, mod, event);
 }
 
-void terminal_send_char_event(TerminalBackend *term, uint32_t codepoint, int mod,
-                              CfrKeyEvent event)
+void terminal_send_key_code_event(TerminalBackend *term, uint32_t key_code,
+                                  uint32_t shifted, int mod,
+                                  CfrKeyEvent event)
 {
-    if (!term || !term->send_char_event)
+    if (!term || !term->send_key_code_event)
         return;
-    term->send_char_event(term, codepoint, mod, event);
+    term->send_key_code_event(term, key_code, shifted, mod, event);
 }
 
 void terminal_send_key(TerminalBackend *term, int key, int mod)
@@ -323,9 +324,10 @@ void terminal_send_key(TerminalBackend *term, int key, int mod)
     terminal_send_key_event(term, key, mod, CFR_KEY_PRESS);
 }
 
-void terminal_send_char(TerminalBackend *term, uint32_t codepoint, int mod)
+void terminal_send_key_code(TerminalBackend *term, uint32_t key_code,
+                            uint32_t shifted, int mod)
 {
-    terminal_send_char_event(term, codepoint, mod, CFR_KEY_PRESS);
+    terminal_send_key_code_event(term, key_code, shifted, mod, CFR_KEY_PRESS);
 }
 
 void terminal_reset_input_state(TerminalBackend *term)

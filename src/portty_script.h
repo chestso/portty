@@ -62,7 +62,7 @@ typedef struct
     /* Synthetic key events, posted through the platform's own event queue
      * so the real SDL_EVENT_KEY_DOWN/UP path runs (NULL = unsupported).
      * Returns false for a name the backend does not know. */
-    bool (*key_event_fn)(void *ud, const char *key, bool down);
+    bool (*key_event_fn)(void *ud, const char *key, CfrKeyEvent event);
     void *key_event_ud;
 
     /* Synthetic drag-and-drop (NULL = unsupported). */

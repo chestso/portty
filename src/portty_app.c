@@ -689,12 +689,13 @@ void portty_app_check_kb_protocol_owner(PorttyApp *app)
 KeyboardResult portty_app_handle_key(PorttyApp *app, int term_key,
                                      int mod, uint32_t codepoint)
 {
-    return portty_app_handle_key_event(app, term_key, mod, codepoint,
+    return portty_app_handle_key_event(app, term_key, mod, codepoint, 0,
                                        CFR_KEY_PRESS);
 }
 
 KeyboardResult portty_app_handle_key_event(PorttyApp *app, int term_key,
                                            int mod, uint32_t codepoint,
+                                           uint32_t shifted,
                                            CfrKeyEvent event)
 {
     KeyboardResult result = { 0 };
@@ -720,7 +721,8 @@ KeyboardResult portty_app_handle_key_event(PorttyApp *app, int term_key,
         if (term_key != TERM_KEY_NONE)
             terminal_send_key_event(app->term, term_key, mod, event);
         else if (codepoint)
-            terminal_send_char_event(app->term, codepoint, mod, event);
+            terminal_send_key_code_event(app->term, codepoint, shifted, mod,
+                                         event);
         result.handled = true;
         return result;
     }
@@ -841,9 +843,11 @@ KeyboardResult portty_app_handle_key_event(PorttyApp *app, int term_key,
         return result;
     }
 
-    // Ctrl/Alt + printable
-    if (codepoint && (mod & (TERM_MOD_CTRL | TERM_MOD_ALT))) {
-        terminal_send_char(app->term, codepoint, mod);
+    // A printable key the backend forwarded as a key event: Ctrl/Alt + key
+    // always, and any key under `Report all keys as escape codes`. The
+    // engine decides what the current protocol state can encode.
+    if (codepoint) {
+        terminal_send_key_code(app->term, codepoint, shifted, mod);
         result.handled = true;
     }
 

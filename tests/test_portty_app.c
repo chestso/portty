@@ -1101,7 +1101,7 @@ static void test_release_does_not_repeat_the_copy(void)
 
     KeyboardResult r = portty_app_handle_key_event(
         &app, TERM_KEY_NONE, TERM_MOD_CTRL | TERM_MOD_SHIFT, 'C',
-        CFR_KEY_RELEASE);
+        0, CFR_KEY_RELEASE);
     ASSERT_TRUE(r.handled);
     ASSERT_TRUE(terminal_selection_active(term));
     ASSERT_STR_EQ(g_state.clipboard_text, ""); // nothing copied on release
@@ -1120,7 +1120,7 @@ static void test_release_does_not_reset_input_state(void)
     ASSERT_EQ(terminal_get_kitty_kb_flags(term), 1);
 
     KeyboardResult r = portty_app_handle_key_event(
-        &app, TERM_KEY_DEL, TERM_MOD_CTRL, 0, CFR_KEY_RELEASE);
+        &app, TERM_KEY_DEL, TERM_MOD_CTRL, 0, 0, CFR_KEY_RELEASE);
     ASSERT_TRUE(r.handled);
     ASSERT_EQ(terminal_get_kitty_kb_flags(term), 1); // still pushed
     ASSERT_FALSE(g_state.notify_called);
@@ -1137,7 +1137,7 @@ static void test_release_does_not_reset_the_terminal(void)
 
     terminal_process_input(term, "hello", 5);
     KeyboardResult r = portty_app_handle_key_event(
-        &app, TERM_KEY_F8, TERM_MOD_CTRL | TERM_MOD_SHIFT, 0, CFR_KEY_RELEASE);
+        &app, TERM_KEY_F8, TERM_MOD_CTRL | TERM_MOD_SHIFT, 0, 0, CFR_KEY_RELEASE);
     ASSERT_TRUE(r.handled);
 
     TerminalCell cell;
@@ -1160,17 +1160,17 @@ static void test_key_events_carry_the_event_subfield(void)
 
     clear_emit();
     portty_app_handle_key_event(&app, TERM_KEY_UP, TERM_MOD_NONE, 0,
-                                CFR_KEY_PRESS);
+                                0, CFR_KEY_PRESS);
     ASSERT_STR_EQ(g_emit_buf, "\x1b[A");
 
     clear_emit();
     portty_app_handle_key_event(&app, TERM_KEY_UP, TERM_MOD_NONE, 0,
-                                CFR_KEY_REPEAT);
+                                0, CFR_KEY_REPEAT);
     ASSERT_STR_EQ(g_emit_buf, "\x1b[1;1:2A");
 
     clear_emit();
     portty_app_handle_key_event(&app, TERM_KEY_UP, TERM_MOD_NONE, 0,
-                                CFR_KEY_RELEASE);
+                                0, CFR_KEY_RELEASE);
     ASSERT_STR_EQ(g_emit_buf, "\x1b[1;1:3A");
 
     destroy_key_mock_term(term);
@@ -1187,7 +1187,7 @@ static void test_release_is_silent_without_the_flag(void)
 
     clear_emit();
     portty_app_handle_key_event(&app, TERM_KEY_UP, TERM_MOD_NONE, 0,
-                                CFR_KEY_RELEASE);
+                                0, CFR_KEY_RELEASE);
     ASSERT_EQ(g_emit_len, (size_t)0);
 
     /* A plain text key: its press is text, so a release has nothing to say
@@ -1195,8 +1195,89 @@ static void test_release_is_silent_without_the_flag(void)
     terminal_process_input(term, "\x1b[>2u", 6);
     clear_emit();
     portty_app_handle_key_event(&app, TERM_KEY_NONE, TERM_MOD_NONE, 'q',
-                                CFR_KEY_RELEASE);
+                                0, CFR_KEY_RELEASE);
     ASSERT_EQ(g_emit_len, (size_t)0);
+
+    destroy_key_mock_term(term);
+}
+
+/* Autorepeat is a press when the child has not asked for event types: the
+ * legacy protocol has no other way to report it, so holding Backspace or an
+ * arrow key keeps working in a plain shell. */
+static void test_repeat_without_the_flag_is_a_press(void)
+{
+    reset_state();
+    TerminalBackend *term = create_emit_term();
+    PorttyApp app = { .term = term, .backend = &g_stub_backend };
+
+    clear_emit();
+    portty_app_handle_key_event(&app, TERM_KEY_LEFT, TERM_MOD_NONE, 0,
+                                0, CFR_KEY_REPEAT);
+    ASSERT_STR_EQ(g_emit_buf, "\x1b[D");
+
+    clear_emit();
+    portty_app_handle_key_event(&app, TERM_KEY_BACKSPACE, TERM_MOD_NONE, 0,
+                                0, CFR_KEY_REPEAT);
+    ASSERT_STR_EQ(g_emit_buf, "\x7f");
+
+    /* Ctrl+W is a control byte, not an escape code: same rule. */
+    clear_emit();
+    portty_app_handle_key_event(&app, TERM_KEY_NONE, TERM_MOD_CTRL, 'w',
+                                0, CFR_KEY_REPEAT);
+    ASSERT_STR_EQ(g_emit_buf, "\x17");
+
+    destroy_key_mock_term(term);
+}
+
+/* The key code is the unshifted codepoint and Shift travels in the
+ * modifier mask: Ctrl+Shift+1 is CSI 49;6u, not the shifted '!'. The
+ * legacy encoder folds Shift into non-letters for Shift+Alt instead. */
+static void test_shifted_key_keeps_the_unshifted_code(void)
+{
+    reset_state();
+    TerminalBackend *term = create_emit_term();
+    PorttyApp app = { .term = term, .backend = &g_stub_backend };
+
+    terminal_process_input(term, "\x1b[>1u", 6);
+    clear_emit();
+    portty_app_handle_key_event(&app, TERM_KEY_NONE,
+                                TERM_MOD_CTRL | TERM_MOD_SHIFT, '1', '!',
+                                CFR_KEY_PRESS);
+    ASSERT_STR_EQ(g_emit_buf, "\x1b[49;6u");
+
+    terminal_reset_input_state(term);
+    clear_emit();
+    portty_app_handle_key_event(&app, TERM_KEY_NONE,
+                                TERM_MOD_ALT | TERM_MOD_SHIFT, '1', '!',
+                                CFR_KEY_PRESS);
+    ASSERT_STR_EQ(g_emit_buf, "\x1b!");
+
+    destroy_key_mock_term(term);
+}
+
+/* Under Report all keys as escape codes a plain text key is forwarded as
+ * a key event, repeats and releases included. */
+static void test_report_all_forwards_text_keys(void)
+{
+    reset_state();
+    TerminalBackend *term = create_emit_term();
+    PorttyApp app = { .term = term, .backend = &g_stub_backend };
+
+    terminal_process_input(term, "\x1b[>10u", 6);
+    clear_emit();
+    portty_app_handle_key_event(&app, TERM_KEY_NONE, TERM_MOD_NONE, 'a', 'A',
+                                CFR_KEY_PRESS);
+    ASSERT_STR_EQ(g_emit_buf, "\x1b[97u");
+
+    clear_emit();
+    portty_app_handle_key_event(&app, TERM_KEY_NONE, TERM_MOD_SHIFT, 'a', 'A',
+                                CFR_KEY_REPEAT);
+    ASSERT_STR_EQ(g_emit_buf, "\x1b[97;2:2u");
+
+    clear_emit();
+    portty_app_handle_key_event(&app, TERM_KEY_NONE, TERM_MOD_SHIFT, 'a', 'A',
+                                CFR_KEY_RELEASE);
+    ASSERT_STR_EQ(g_emit_buf, "\x1b[97;2:3u");
 
     destroy_key_mock_term(term);
 }
@@ -1381,6 +1462,9 @@ int main(int argc, char *argv[])
     RUN_TEST(test_release_does_not_reset_the_terminal);
     RUN_TEST(test_key_events_carry_the_event_subfield);
     RUN_TEST(test_release_is_silent_without_the_flag);
+    RUN_TEST(test_repeat_without_the_flag_is_a_press);
+    RUN_TEST(test_shifted_key_keeps_the_unshifted_code);
+    RUN_TEST(test_report_all_forwards_text_keys);
     RUN_TEST(test_ctrl_delete_resets_input_state);
     RUN_TEST(test_ctrl_shift_f8_resets_terminal);
 

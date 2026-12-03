@@ -285,14 +285,27 @@ arrives, never deferred to see whether a leave follows. Builds without
 wayland-client compile `native_input_none.c`. Evidence and the protocol
 details: [docs/native-input.md](docs/native-input.md).
 
-**Key releases.** The legacy encoding has a byte per key, not an event per
-key, so "the key is still down" has no representation and programs read
-autorepeat instead — an XKB setting, not a clock. portty forwards SDL's
-key-up as the kitty keyboard protocol's release event (`CFR_KEY_RELEASE`)
-whenever a program has pushed _Report event types_ (`CSI > 2 u`); coffer
-owns the decision about which keys can express it and emits nothing for the
-rest. Shortcuts never fire on a release: `Ctrl+Shift+C` copies once, on the
-press, and a release cannot pop the keyboard stack or reset the terminal.
+**Key encoding.** Every key event — press, repeat or release — leaves the
+backend with its identity intact and the engine decides the bytes. SDL's
+key-up is the source of a release (`CFR_KEY_RELEASE`) and a key-down with
+SDL's repeat flag is a repeat (`CFR_KEY_REPEAT`); coffer emits the type as
+the kitty protocol's `:2`/`:3` sub-field only when the program pushed _Report
+event types_ (`CSI > 2 u`), and otherwise treats a repeat as a press and
+drops the release. The legacy encoding has a byte per key, not an event per
+key, so autorepeat must keep working in a shell that never asked for the
+protocol. A shortcut never fires on a repeat or a release: `Ctrl+Shift+C`
+copies once, on the press, and neither can pop the keyboard stack or reset
+the terminal.
+
+A printable key also carries its **unshifted** codepoint and the shifted form
+of the same physical key; the engine uses the former as the CSI-u key number
+and the latter only to fold Shift into the legacy byte for non-letters.
+Under _Report all keys as escape codes_ (`CSI > 8 u`) the backend resolves
+and forwards even an unmodified text key (suppressing the matching SDL text
+event), so coffer can report it and its modifier keys as key events. The flag
+stack itself is coffer's, one per screen: portty asks the engine for the
+active flags where the host must know them (text input, key resolution) and
+never keeps a copy.
 
 **Terminal reset.** A TUI that enables the kitty keyboard protocol
 (`CSI > flags u`) and dies without popping it leaves every `Ctrl`+key encoded as

@@ -159,6 +159,21 @@ static const struct
     { SDLK_KP_DIVIDE, TERM_KEY_KP_DIVIDE },
     { SDLK_KP_ENTER, TERM_KEY_KP_ENTER },
     { SDLK_KP_EQUALS, TERM_KEY_KP_EQUAL },
+    { SDLK_MENU, TERM_KEY_MENU },
+    { SDLK_CAPSLOCK, TERM_KEY_CAPS_LOCK },
+    { SDLK_SCROLLLOCK, TERM_KEY_SCROLL_LOCK },
+    { SDLK_NUMLOCKCLEAR, TERM_KEY_NUM_LOCK },
+    { SDLK_PRINTSCREEN, TERM_KEY_PRINT_SCREEN },
+    { SDLK_PAUSE, TERM_KEY_PAUSE },
+    { SDLK_LSHIFT, TERM_KEY_LEFT_SHIFT },
+    { SDLK_LCTRL, TERM_KEY_LEFT_CONTROL },
+    { SDLK_LALT, TERM_KEY_LEFT_ALT },
+    { SDLK_LGUI, TERM_KEY_LEFT_SUPER },
+    { SDLK_RSHIFT, TERM_KEY_RIGHT_SHIFT },
+    { SDLK_RCTRL, TERM_KEY_RIGHT_CONTROL },
+    { SDLK_RALT, TERM_KEY_RIGHT_ALT },
+    { SDLK_RGUI, TERM_KEY_RIGHT_SUPER },
+    { SDLK_MODE, TERM_KEY_ISO_LEVEL3_SHIFT },
 };
 
 // One armed SDL timer: what its callback needs, and nothing the main thread
@@ -308,6 +323,12 @@ static int sdl_mod_to_term(int mod)
         m |= TERM_MOD_ALT;
     if (mod & SDL_KMOD_CTRL)
         m |= TERM_MOD_CTRL;
+    if (mod & SDL_KMOD_GUI)
+        m |= TERM_MOD_SUPER;
+    if (mod & SDL_KMOD_CAPS)
+        m |= TERM_MOD_CAPS;
+    if (mod & SDL_KMOD_NUM)
+        m |= TERM_MOD_NUM;
     return m;
 }
 
@@ -2725,15 +2746,52 @@ static void sdl3_input_side_effects(Sdl3BackendData *d, RendererSdl3Data *rend,
     terminal_mark_dirty(term);
 }
 
-/* Key names the `sdl-key` script command accepts: only the keys portty turns
- * into escape codes, since the rest arrive as text through SDL_EVENT_TEXT_INPUT
- * and a synthetic event for them would prove nothing. */
+/* Key names the `sdl-key` script command accepts: the keys portty turns
+ * into escape codes, plus a few printable keys for the `Report all keys as
+ * escape codes` path (a text key only becomes a key event under that flag;
+ * the rest arrive as SDL_EVENT_TEXT_INPUT). */
 static const struct
 {
     const char *name;
     SDL_Keycode key;
     SDL_Scancode scancode;
 } script_keys[] = {
+    { "a", SDLK_A, SDL_SCANCODE_A },
+    { "b", SDLK_B, SDL_SCANCODE_B },
+    { "c", SDLK_C, SDL_SCANCODE_C },
+    { "d", SDLK_D, SDL_SCANCODE_D },
+    { "e", SDLK_E, SDL_SCANCODE_E },
+    { "f", SDLK_F, SDL_SCANCODE_F },
+    { "g", SDLK_G, SDL_SCANCODE_G },
+    { "h", SDLK_H, SDL_SCANCODE_H },
+    { "i", SDLK_I, SDL_SCANCODE_I },
+    { "j", SDLK_J, SDL_SCANCODE_J },
+    { "k", SDLK_K, SDL_SCANCODE_K },
+    { "l", SDLK_L, SDL_SCANCODE_L },
+    { "m", SDLK_M, SDL_SCANCODE_M },
+    { "n", SDLK_N, SDL_SCANCODE_N },
+    { "o", SDLK_O, SDL_SCANCODE_O },
+    { "p", SDLK_P, SDL_SCANCODE_P },
+    { "q", SDLK_Q, SDL_SCANCODE_Q },
+    { "r", SDLK_R, SDL_SCANCODE_R },
+    { "s", SDLK_S, SDL_SCANCODE_S },
+    { "t", SDLK_T, SDL_SCANCODE_T },
+    { "u", SDLK_U, SDL_SCANCODE_U },
+    { "v", SDLK_V, SDL_SCANCODE_V },
+    { "w", SDLK_W, SDL_SCANCODE_W },
+    { "x", SDLK_X, SDL_SCANCODE_X },
+    { "y", SDLK_Y, SDL_SCANCODE_Y },
+    { "z", SDLK_Z, SDL_SCANCODE_Z },
+    { "0", SDLK_0, SDL_SCANCODE_0 },
+    { "1", SDLK_1, SDL_SCANCODE_1 },
+    { "2", SDLK_2, SDL_SCANCODE_2 },
+    { "3", SDLK_3, SDL_SCANCODE_3 },
+    { "4", SDLK_4, SDL_SCANCODE_4 },
+    { "5", SDLK_5, SDL_SCANCODE_5 },
+    { "6", SDLK_6, SDL_SCANCODE_6 },
+    { "7", SDLK_7, SDL_SCANCODE_7 },
+    { "8", SDLK_8, SDL_SCANCODE_8 },
+    { "9", SDLK_9, SDL_SCANCODE_9 },
     { "enter", SDLK_RETURN, SDL_SCANCODE_RETURN },
     { "tab", SDLK_TAB, SDL_SCANCODE_TAB },
     { "escape", SDLK_ESCAPE, SDL_SCANCODE_ESCAPE },
@@ -2763,8 +2821,10 @@ static const struct
 };
 
 /* Post a key event to the platform queue, so the loop runs its own
- * SDL_EVENT_KEY_DOWN/UP case rather than calling the handler directly. */
-static bool sdl3_script_key_event(void *ud, const char *name, bool down)
+ * SDL_EVENT_KEY_DOWN/UP case rather than calling the handler directly. A
+ * repeat is a key-down with the repeat flag, which is how SDL reports
+ * autorepeat. */
+static bool sdl3_script_key_event(void *ud, const char *name, CfrKeyEvent event)
 {
     Sdl3BackendData *d = ud;
     size_t i;
@@ -2777,43 +2837,85 @@ static bool sdl3_script_key_event(void *ud, const char *name, bool down)
 
     SDL_Event ev;
     SDL_zero(ev);
-    ev.type = down ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
+    ev.type = event == CFR_KEY_RELEASE ? SDL_EVENT_KEY_UP : SDL_EVENT_KEY_DOWN;
     ev.key.windowID = d->window ? SDL_GetWindowID(d->window) : 0;
     ev.key.scancode = script_keys[i].scancode;
     ev.key.key = script_keys[i].key;
     ev.key.mod = SDL_GetModState();
-    ev.key.down = down;
+    ev.key.down = event != CFR_KEY_RELEASE;
+    ev.key.repeat = event == CFR_KEY_REPEAT;
     SDL_PushEvent(&ev);
     return true;
 }
 
+/* Keypad keys that produce text. SDL reports that text through
+ * SDL_EVENT_TEXT_INPUT as well, so the key event is only forwarded when the
+ * text is suppressed (Report all keys) or cannot be sent (Ctrl/Alt held);
+ * otherwise the digit would arrive twice. */
+static bool keypad_is_text(int term_key)
+{
+    switch (term_key) {
+    case TERM_KEY_KP_0:
+    case TERM_KEY_KP_1:
+    case TERM_KEY_KP_2:
+    case TERM_KEY_KP_3:
+    case TERM_KEY_KP_4:
+    case TERM_KEY_KP_5:
+    case TERM_KEY_KP_6:
+    case TERM_KEY_KP_7:
+    case TERM_KEY_KP_8:
+    case TERM_KEY_KP_9:
+    case TERM_KEY_KP_MULTIPLY:
+    case TERM_KEY_KP_PLUS:
+    case TERM_KEY_KP_COMMA:
+    case TERM_KEY_KP_MINUS:
+    case TERM_KEY_KP_PERIOD:
+    case TERM_KEY_KP_DIVIDE:
+    case TERM_KEY_KP_EQUAL:
+        return true;
+    default:
+        return false;
+    }
+}
+
 /* Resolve an SDL key event to the identity portty forwards to the child: a
- * mapped special key, or a printable codepoint when Ctrl or Alt is held.
+ * mapped functional key, or a printable key code and its shifted form.
  * Plain text keys resolve to nothing — their text arrives as
- * SDL_EVENT_TEXT_INPUT, and text has no repeat or release. */
-static bool sdl_resolve_key(const SDL_KeyboardEvent *ev, int *term_key,
-                            uint32_t *codepoint)
+ * SDL_EVENT_TEXT_INPUT. They only become key events when Ctrl or Alt makes
+ * them a key, or when the child asked for `Report all keys as escape
+ * codes`. */
+static bool sdl_resolve_key(const SDL_KeyboardEvent *ev, bool report_all,
+                            int *term_key, uint32_t *codepoint,
+                            uint32_t *shifted)
 {
     *term_key = TERM_KEY_NONE;
     *codepoint = 0;
+    *shifted = 0;
     for (int i = 0; i < (int)(sizeof(key_map) / sizeof(key_map[0])); i++) {
         if (key_map[i].sdl_key == (int)ev->key) {
+            if (keypad_is_text(key_map[i].term_key) && !report_all &&
+                !(ev->mod & (SDL_KMOD_CTRL | SDL_KMOD_ALT)))
+                return false;
             *term_key = key_map[i].term_key;
             return true;
         }
     }
-    if ((ev->mod & (SDL_KMOD_CTRL | SDL_KMOD_ALT)) && ev->scancode != 0) {
-        SDL_Keycode resolved = SDL_GetKeyFromScancode(
-            ev->scancode, ev->mod & SDL_KMOD_SHIFT, false);
-        if (resolved >= 32 && resolved < 127) {
-            uint32_t cp = (uint32_t)resolved;
-            if (cp >= 'A' && cp <= 'Z' && !(ev->mod & SDL_KMOD_SHIFT))
-                cp = cp - 'A' + 'a';
-            *codepoint = cp;
-            return true;
-        }
-    }
-    return false;
+    if (ev->scancode == 0)
+        return false;
+    if (!report_all && !(ev->mod & (SDL_KMOD_CTRL | SDL_KMOD_ALT)))
+        return false;
+    /* The key code is the unshifted codepoint: Shift travels in the
+     * modifier bitmask, and the shifted form is only needed by the legacy
+     * encoding, which folds it into the key for non-letters. */
+    SDL_Keycode base = SDL_GetKeyFromScancode(ev->scancode, SDL_KMOD_NONE,
+                                              false);
+    SDL_Keycode upper = SDL_GetKeyFromScancode(ev->scancode, SDL_KMOD_SHIFT,
+                                               false);
+    if (base < 0x20 || base >= SDLK_SCANCODE_MASK || base == 0x7f)
+        return false;
+    *codepoint = (uint32_t)base;
+    *shifted = (uint32_t)upper;
+    return true;
 }
 
 /* Hand one key event to the application and act on what it asked for. */
@@ -2821,13 +2923,16 @@ static void sdl_dispatch_key(Sdl3BackendData *d, RendererSdl3Data *rend,
                              TerminalBackend *term, const SDL_KeyboardEvent *ev,
                              CfrKeyEvent event)
 {
+    bool report_all = (terminal_get_kitty_kb_flags(term) &
+                       TERM_KITTY_REPORT_ALL) != 0;
     int term_key = TERM_KEY_NONE;
     uint32_t codepoint = 0;
-    if (!sdl_resolve_key(ev, &term_key, &codepoint))
+    uint32_t shifted = 0;
+    if (!sdl_resolve_key(ev, report_all, &term_key, &codepoint, &shifted))
         return;
 
     KeyboardResult result = portty_app_handle_key_event(
-        d->app, term_key, sdl_mod_to_term(ev->mod), codepoint, event);
+        d->app, term_key, sdl_mod_to_term(ev->mod), codepoint, shifted, event);
 
     if (result.request_quit) {
         SDL_SetAtomicInt(&d->quit_requested, 1);
@@ -3138,6 +3243,10 @@ static int sdl3_run(PorttyBackend *self)
                 break;
 
             case SDL_EVENT_TEXT_INPUT:
+                /* Under `Report all keys as escape codes` the keys
+                 * themselves are reported; the text would duplicate them. */
+                if (terminal_get_kitty_kb_flags(term) & TERM_KITTY_REPORT_ALL)
+                    break;
                 if (!(SDL_GetModState() & (SDL_KMOD_CTRL | SDL_KMOD_ALT))) {
                     KeyboardResult result = portty_app_handle_text(
                         d->app, event.text.text);

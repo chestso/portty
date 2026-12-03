@@ -1,5 +1,5 @@
 #!/bin/sh
-# A released key reaches the child as a kitty release event.
+# Press, autorepeat and release events reach the child.
 #
 # The script's `sdl-key` command posts a real SDL key event, so the backend's
 # own SDL_EVENT_KEY_DOWN / SDL_EVENT_KEY_UP case runs — the one link the unit
@@ -37,9 +37,18 @@ resize 80 24
 wait 0.3
 sendln stty -icanon -echo min 1 time 0; cat -v
 wait 0.4
-emit \\e[>2u
+emit \\e[>10u
+sdl-key down a
+sdl-key repeat a
+sdl-key up a
+emit \\e[<u
 sdl-key down left
+sdl-key repeat left
 sdl-key up left
+emit \\e[>2u
+sdl-key down right
+sdl-key repeat right
+sdl-key up right
 wait 0.4
 send \\x03
 wait 0.2
@@ -60,13 +69,21 @@ fail() {
 	exit 1
 }
 
-# The press keeps its legacy form and the release carries the event sub-field.
-grep -q '\^\[\[D' "$tmp/out.txt" || fail "the left-arrow press never reached the child"
-grep -q '\^\[\[1;1:3D' "$tmp/out.txt" || fail "the left-arrow release never reached the child"
+# Report all keys as escape codes: a plain text key becomes a key event,
+# with its repeat and release tagged by Report event types.
+grep -q '\^\[\[97u\^\[\[97;1:2u\^\[\[97;1:3u' "$tmp/out.txt" || fail "the report-all key sequence is wrong"
 
-# A press alone must not look like a release.
-if grep -q '1;1:3D' "$tmp/err.txt"; then
-	fail "the release went to stderr instead of the child"
+# With no flags, autorepeat is the press sequence again: a held arrow key
+# keeps moving in a plain shell.
+grep -q '\^\[\[D\^\[\[D' "$tmp/out.txt" || fail "the left-arrow repeat never reached the child as a press"
+
+# With `Report event types` pushed the press keeps its legacy form, and the
+# repeat and release carry the event sub-field.
+grep -q '\^\[\[C\^\[\[1;1:2C\^\[\[1;1:3C' "$tmp/out.txt" || fail "the right-arrow press/repeat/release sequence is wrong"
+
+# Only the child sees these, never portty's own stderr.
+if grep -q '1;1:3' "$tmp/err.txt"; then
+	fail "a key event went to stderr instead of the child"
 fi
 
 echo "PASS"

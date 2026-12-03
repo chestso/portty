@@ -246,15 +246,18 @@ struct TerminalBackend
 
     // Keyboard input via terminal emulator (handles DECCKM, modifiers, etc.)
     void (*send_key)(TerminalBackend *term, int key, int mod);
-    void (*send_char)(TerminalBackend *term, uint32_t codepoint, int mod);
+    // A printable key: its unshifted Unicode key code and the shifted form
+    // of the same physical key (0 when the layout has none).
+    void (*send_key_code)(TerminalBackend *term, uint32_t key_code,
+                          uint32_t shifted, int mod);
     // Press, repeat and release. The engine emits nothing for an event the
     // protocol cannot express (no `CSI > 2 u` from the child, or a key whose
-    // encoding has no modifiers field), so a backend forwards every release
-    // it sees and lets the engine decide.
+    // encoding has no modifiers field), so a backend forwards every key
+    // event it sees and lets the engine decide.
     void (*send_key_event)(TerminalBackend *term, int key, int mod,
                            CfrKeyEvent event);
-    void (*send_char_event)(TerminalBackend *term, uint32_t codepoint, int mod,
-                            CfrKeyEvent event);
+    void (*send_key_code_event)(TerminalBackend *term, uint32_t key_code,
+                                uint32_t shifted, int mod, CfrKeyEvent event);
 
     // Reset the input-protocol state: kitty keyboard flags,
     // modifyOtherKeys, application cursor/keypad modes, mouse and focus
@@ -401,6 +404,16 @@ void terminal_set_output_callback(TerminalBackend *term, TerminalOutputCallback 
 #define TERM_MOD_SHIFT 0x01
 #define TERM_MOD_ALT   0x02
 #define TERM_MOD_CTRL  0x04
+#define TERM_MOD_SUPER 0x08
+#define TERM_MOD_CAPS  0x40
+#define TERM_MOD_NUM   0x80
+
+// Kitty keyboard protocol flags (the `CSI > flags u` mask). The engine owns
+// the encoding; a backend only needs these to decide whether a key has a
+// text form or must be forwarded as a key event.
+#define TERM_KITTY_DISAMBIGUATE       0x1u
+#define TERM_KITTY_REPORT_EVENT_TYPES 0x2u
+#define TERM_KITTY_REPORT_ALL         0x8u
 
 // Key codes for special keys (match VTermKey values)
 enum
@@ -450,14 +463,38 @@ enum
     TERM_KEY_KP_DIVIDE,
     TERM_KEY_KP_ENTER,
     TERM_KEY_KP_EQUAL,
+    // Keys with no legacy encoding. Modifier keys are only reported by the
+    // child's terminal when it asked for `Report all keys as escape codes`.
+    TERM_KEY_MENU,
+    TERM_KEY_CAPS_LOCK,
+    TERM_KEY_SCROLL_LOCK,
+    TERM_KEY_NUM_LOCK,
+    TERM_KEY_PRINT_SCREEN,
+    TERM_KEY_PAUSE,
+    TERM_KEY_LEFT_SHIFT,
+    TERM_KEY_LEFT_CONTROL,
+    TERM_KEY_LEFT_ALT,
+    TERM_KEY_LEFT_SUPER,
+    TERM_KEY_LEFT_HYPER,
+    TERM_KEY_LEFT_META,
+    TERM_KEY_RIGHT_SHIFT,
+    TERM_KEY_RIGHT_CONTROL,
+    TERM_KEY_RIGHT_ALT,
+    TERM_KEY_RIGHT_SUPER,
+    TERM_KEY_RIGHT_HYPER,
+    TERM_KEY_RIGHT_META,
+    TERM_KEY_ISO_LEVEL3_SHIFT,
+    TERM_KEY_ISO_LEVEL5_SHIFT,
 };
 
 void terminal_send_key(TerminalBackend *term, int key, int mod);
-void terminal_send_char(TerminalBackend *term, uint32_t codepoint, int mod);
+void terminal_send_key_code(TerminalBackend *term, uint32_t key_code,
+                            uint32_t shifted, int mod);
 void terminal_send_key_event(TerminalBackend *term, int key, int mod,
                              CfrKeyEvent event);
-void terminal_send_char_event(TerminalBackend *term, uint32_t codepoint, int mod,
-                              CfrKeyEvent event);
+void terminal_send_key_code_event(TerminalBackend *term, uint32_t key_code,
+                                  uint32_t shifted, int mod,
+                                  CfrKeyEvent event);
 
 // Reset the input-protocol state (kitty keyboard flags, modifyOtherKeys,
 // application cursor/keypad modes, mouse and focus reporting). The screen

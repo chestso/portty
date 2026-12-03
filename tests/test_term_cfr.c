@@ -949,14 +949,14 @@ static void test_reset_input_state_restores_key_encoding(void)
     ASSERT_EQ(terminal_get_kitty_kb_flags(&t), 1);
 
     clear_output();
-    terminal_send_char(&t, 'a', TERM_MOD_CTRL);
+    terminal_send_key_code(&t, 'a', 0, TERM_MOD_CTRL);
     ASSERT_STR_EQ(g_out, "\x1b[97;5u");
 
     terminal_reset_input_state(&t);
     ASSERT_EQ(terminal_get_kitty_kb_flags(&t), 0);
 
     clear_output();
-    terminal_send_char(&t, 'a', TERM_MOD_CTRL);
+    terminal_send_key_code(&t, 'a', 0, TERM_MOD_CTRL);
     ASSERT_STR_EQ(g_out, "\x01");
 
     terminal_destroy(&t);

@@ -1047,6 +1047,82 @@ static CfrKey map_key(int key)
         return CFR_KEY_F11;
     case TERM_KEY_F12:
         return CFR_KEY_F12;
+    case TERM_KEY_KP_0:
+        return CFR_KEY_KP_0;
+    case TERM_KEY_KP_1:
+        return CFR_KEY_KP_1;
+    case TERM_KEY_KP_2:
+        return CFR_KEY_KP_2;
+    case TERM_KEY_KP_3:
+        return CFR_KEY_KP_3;
+    case TERM_KEY_KP_4:
+        return CFR_KEY_KP_4;
+    case TERM_KEY_KP_5:
+        return CFR_KEY_KP_5;
+    case TERM_KEY_KP_6:
+        return CFR_KEY_KP_6;
+    case TERM_KEY_KP_7:
+        return CFR_KEY_KP_7;
+    case TERM_KEY_KP_8:
+        return CFR_KEY_KP_8;
+    case TERM_KEY_KP_9:
+        return CFR_KEY_KP_9;
+    case TERM_KEY_KP_MULTIPLY:
+        return CFR_KEY_KP_MULTIPLY;
+    case TERM_KEY_KP_PLUS:
+        return CFR_KEY_KP_PLUS;
+    case TERM_KEY_KP_COMMA:
+        return CFR_KEY_KP_COMMA;
+    case TERM_KEY_KP_MINUS:
+        return CFR_KEY_KP_MINUS;
+    case TERM_KEY_KP_PERIOD:
+        return CFR_KEY_KP_PERIOD;
+    case TERM_KEY_KP_DIVIDE:
+        return CFR_KEY_KP_DIVIDE;
+    case TERM_KEY_KP_ENTER:
+        return CFR_KEY_KP_ENTER;
+    case TERM_KEY_KP_EQUAL:
+        return CFR_KEY_KP_EQUAL;
+    case TERM_KEY_MENU:
+        return CFR_KEY_MENU;
+    case TERM_KEY_CAPS_LOCK:
+        return CFR_KEY_CAPS_LOCK;
+    case TERM_KEY_SCROLL_LOCK:
+        return CFR_KEY_SCROLL_LOCK;
+    case TERM_KEY_NUM_LOCK:
+        return CFR_KEY_NUM_LOCK;
+    case TERM_KEY_PRINT_SCREEN:
+        return CFR_KEY_PRINT_SCREEN;
+    case TERM_KEY_PAUSE:
+        return CFR_KEY_PAUSE;
+    case TERM_KEY_LEFT_SHIFT:
+        return CFR_KEY_LEFT_SHIFT;
+    case TERM_KEY_LEFT_CONTROL:
+        return CFR_KEY_LEFT_CONTROL;
+    case TERM_KEY_LEFT_ALT:
+        return CFR_KEY_LEFT_ALT;
+    case TERM_KEY_LEFT_SUPER:
+        return CFR_KEY_LEFT_SUPER;
+    case TERM_KEY_LEFT_HYPER:
+        return CFR_KEY_LEFT_HYPER;
+    case TERM_KEY_LEFT_META:
+        return CFR_KEY_LEFT_META;
+    case TERM_KEY_RIGHT_SHIFT:
+        return CFR_KEY_RIGHT_SHIFT;
+    case TERM_KEY_RIGHT_CONTROL:
+        return CFR_KEY_RIGHT_CONTROL;
+    case TERM_KEY_RIGHT_ALT:
+        return CFR_KEY_RIGHT_ALT;
+    case TERM_KEY_RIGHT_SUPER:
+        return CFR_KEY_RIGHT_SUPER;
+    case TERM_KEY_RIGHT_HYPER:
+        return CFR_KEY_RIGHT_HYPER;
+    case TERM_KEY_RIGHT_META:
+        return CFR_KEY_RIGHT_META;
+    case TERM_KEY_ISO_LEVEL3_SHIFT:
+        return CFR_KEY_ISO_LEVEL3_SHIFT;
+    case TERM_KEY_ISO_LEVEL5_SHIFT:
+        return CFR_KEY_ISO_LEVEL5_SHIFT;
     default:
         return CFR_KEY_NONE;
     }
@@ -1061,29 +1137,13 @@ static CfrMods to_cfr_mods(int mod)
         mods |= CFR_MOD_ALT;
     if (mod & TERM_MOD_CTRL)
         mods |= CFR_MOD_CTRL;
+    if (mod & TERM_MOD_SUPER)
+        mods |= CFR_MOD_SUPER;
+    if (mod & TERM_MOD_CAPS)
+        mods |= CFR_MOD_CAPS_LOCK;
+    if (mod & TERM_MOD_NUM)
+        mods |= CFR_MOD_NUM_LOCK;
     return mods;
-}
-
-/* Encode one codepoint as UTF-8; returns the byte count. */
-static size_t cp_to_utf8(uint32_t cp, char buf[4])
-{
-    size_t n = 0;
-    if (cp < 0x80) {
-        buf[n++] = (char)cp;
-    } else if (cp < 0x800) {
-        buf[n++] = (char)(0xC0 | (cp >> 6));
-        buf[n++] = (char)(0x80 | (cp & 0x3F));
-    } else if (cp < 0x10000) {
-        buf[n++] = (char)(0xE0 | (cp >> 12));
-        buf[n++] = (char)(0x80 | ((cp >> 6) & 0x3F));
-        buf[n++] = (char)(0x80 | (cp & 0x3F));
-    } else {
-        buf[n++] = (char)(0xF0 | (cp >> 18));
-        buf[n++] = (char)(0x80 | ((cp >> 12) & 0x3F));
-        buf[n++] = (char)(0x80 | ((cp >> 6) & 0x3F));
-        buf[n++] = (char)(0x80 | (cp & 0x3F));
-    }
-    return n;
 }
 
 static void cfr_back_send_key_event(TerminalBackend *term, int key, int mod,
@@ -1095,15 +1155,14 @@ static void cfr_back_send_key_event(TerminalBackend *term, int key, int mod,
     cfr_send_key_event(d->vt, map_key(key), to_cfr_mods(mod), event);
 }
 
-static void cfr_back_send_char_event(TerminalBackend *term, uint32_t cp, int mod,
-                                     CfrKeyEvent event)
+static void cfr_back_send_key_code_event(TerminalBackend *term, uint32_t key_code,
+                                         uint32_t shifted, int mod,
+                                         CfrKeyEvent event)
 {
     CfrBackendData *d = term->backend_data;
     if (!d)
         return;
-    char buf[4];
-    size_t n = cp_to_utf8(cp, buf);
-    cfr_send_text_event(d->vt, buf, n, to_cfr_mods(mod), event);
+    cfr_send_key_code_event(d->vt, key_code, shifted, to_cfr_mods(mod), event);
 }
 
 static void cfr_back_send_key(TerminalBackend *term, int key, int mod)
@@ -1111,9 +1170,10 @@ static void cfr_back_send_key(TerminalBackend *term, int key, int mod)
     cfr_back_send_key_event(term, key, mod, CFR_KEY_PRESS);
 }
 
-static void cfr_back_send_char(TerminalBackend *term, uint32_t cp, int mod)
+static void cfr_back_send_key_code(TerminalBackend *term, uint32_t key_code,
+                                   uint32_t shifted, int mod)
 {
-    cfr_back_send_char_event(term, cp, mod, CFR_KEY_PRESS);
+    cfr_back_send_key_code_event(term, key_code, shifted, mod, CFR_KEY_PRESS);
 }
 
 static void cfr_back_start_paste(TerminalBackend *term)
@@ -1234,9 +1294,9 @@ TerminalBackend terminal_backend_cfr = {
     .send_mouse_event = cfr_back_send_mouse_event,
     .set_output_callback = cfr_back_set_output_callback,
     .send_key = cfr_back_send_key,
-    .send_char = cfr_back_send_char,
+    .send_key_code = cfr_back_send_key_code,
     .send_key_event = cfr_back_send_key_event,
-    .send_char_event = cfr_back_send_char_event,
+    .send_key_code_event = cfr_back_send_key_code_event,
     .reset_input_state = cfr_back_reset_input_state,
     .reset = cfr_back_reset,
     .get_kitty_kb_flags = cfr_back_get_kitty_kb_flags,
