@@ -446,7 +446,7 @@ class LottiePlayerApp(App):
             self.speed,
             self.loop,
             autostart=True,
-            fit="none",
+            fit="contain",
             cols=self.place_cols,
             rows=self.place_rows,
         )
@@ -460,7 +460,7 @@ class LottiePlayerApp(App):
             self.place_col,
             self.layer_str,
             self.opacity,
-            fit="none",
+            fit="contain",
             cols=self.place_cols,
             rows=self.place_rows,
         )
@@ -485,7 +485,7 @@ class LottiePlayerApp(App):
             self.speed,
             self.loop,
             autostart=True,
-            fit="none",
+            fit="contain",
             cols=self.place_cols,
             rows=self.place_rows,
         )
