@@ -31,9 +31,9 @@ if !HOST_WINDOWS
 # tic's use= lookup searches $TERMINFO, $TERMINFO_DIRS, ~/.terminfo and the
 # system dirs — but NOT $datadir/terminfo for a custom prefix. portty.ti
 # references coffer's entries via use=, so point TERMINFO at the install
-# destination, where coffer's terminfo already lives (the monorepo installs
-# coffer first; a standalone portty install requires a prior coffer install
-# anyway).
+# destination, where coffer's terminfo already lives (portty requires a
+# prior coffer install to the same prefix anyway, since coffer is its
+# pkg-config dependency).
 #
 # tic creates the per-letter subdirectory (p/) but not the -o directory
 # itself, so a prefix that has no share/terminfo yet needs it made first.

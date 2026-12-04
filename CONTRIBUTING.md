@@ -6,41 +6,31 @@ This document covers how to build, test, and hack on portty. For user-facing doc
 
 portty uses GNU Autotools and links coffer (its VT engine) through pkg-config.
 
-### Monorepo build (recommended)
+### Build and install coffer first
 
-portty lives in a monorepo at `/home/thomasc/git/chestso/` alongside its siblings (nacre, coffer, ditty, mudlark, mudlark-contrib), and the top-level Makefile builds them in dependency order. From that directory:
+portty's `configure` fails on `PKG_CHECK_MODULES([COFFER])` unless coffer is already installed. From a [coffer](https://github.com/chestso/coffer) checkout, run `./autogen.sh`, configure with the same prefix you will use for portty (the examples here use `--prefix=$HOME/.local`), then `make && make install`. If you keep the two checkouts side by side, that is a `../coffer` away; nothing requires a particular directory layout.
 
-```bash
-make portty        # ASan+UBSan build (the default mode)
-make release       # optimized build (-O3 -DNDEBUG)
-make debug         # debug build without sanitizers (--enable-debug)
-make quick-portty  # incremental rebuild: make + install only, no autogen/configure
-make bear          # build and produce compile_commands.json for clangd
-```
+### Build portty
 
-The monorepo Makefile exports `PKG_CONFIG_PATH` and rebuilds and installs coffer before portty, which is the point: working only inside portty's standalone autotools build fails when coffer is not installed yet.
-
-### Standalone build
-
-From a fresh checkout, with coffer already installed:
+From a fresh checkout, with coffer installed:
 
 ```bash
 ./autogen.sh
 mkdir build && cd build
 PKG_CONFIG_PATH=$HOME/.local/lib/pkgconfig:$HOME/.local/lib64/pkgconfig \
-  ../configure --prefix=$HOME/.local --enable-debug
+  ../configure --prefix=$HOME/.local
 make -j$(nproc)
 make check
 make install
 ```
 
-`--enable-release` selects the optimized build; `--enable-debug` selects unsanitized debug. coffer must be installed first (a prior monorepo build, `make coffer` from the monorepo root, or `make install` in a coffer checkout), or `configure` fails on `PKG_CHECK_MODULES([COFFER])`.
+The default build mode is ASan+UBSan (`-O1 -g3`, see below). `--enable-release` selects the optimized build (`-O3 -DNDEBUG`); `--enable-debug` selects unsanitized debug (`-O0 -g3`). When building for Windows (natively or cross-compiling), the default falls back to unsanitized debug because MinGW ships no sanitizers.
 
-The binary lands at `build/src/portty`; `make install` puts it in `~/.local/bin/portty`.
+The binary lands at `build/src/portty`; `make install` puts it in `$prefix/bin/portty`.
 
 ### Sanitizer build
 
-The monorepo default. To reproduce it in a standalone tree:
+The default on POSIX hosts when you do not pass your own `CFLAGS`. To select it explicitly:
 
 ```bash
 ../configure --prefix=$HOME/.local \
@@ -59,7 +49,7 @@ The monorepo default. To reproduce it in a standalone tree:
 
 ### Dependency resolution
 
-coffer is found through pkg-config. A standalone build needs `~/.local/lib/pkgconfig` and `~/.local/lib64/pkgconfig` on `PKG_CONFIG_PATH` (the monorepo Makefile exports both). For cross-compilation see `scripts/build-mingw64.sh`.
+coffer is found through pkg-config. With coffer installed under `~/.local`, put `~/.local/lib/pkgconfig` and `~/.local/lib64/pkgconfig` on `PKG_CONFIG_PATH` (distributions differ on `lib` vs `lib64`). For Windows builds see `scripts/build-ucrt64.sh` and the platform notes below.
 
 ThorVG is optional: `configure` enables Lottie when `thorvg-1` is found, and `--disable-lottie` turns it off explicitly.
 
@@ -212,7 +202,7 @@ Captures need a redraw. Rendering only runs when the terminal is dirty, so a `sc
 
 ## Working on coffer
 
-portty is where coffer bugs surface. Most "rendering" reports — cell width, grapheme clustering, reflow, scrollback, alt screen, DECSC/DECRC — are engine-side, and the fix belongs in `../coffer/src/`, not in portty's renderer.
+portty is where coffer bugs surface. Most "rendering" reports — cell width, grapheme clustering, reflow, scrollback, alt screen, DECSC/DECRC — are engine-side, and the fix belongs in coffer's `src/`, not in portty's renderer. The coffer paths below assume a checkout beside portty at `../coffer`; substitute wherever yours lives.
 
 ### Triage with the coffer CLI
 
@@ -239,21 +229,21 @@ Full usage is in `../coffer/docs/coffer-cli.md`. The flag traps:
 | Reflow, scrollback clamping                     | `../coffer/src/reflow.c`, `../coffer/src/scrollback.c` |
 | Sixel/Lottie/APC protocol decode                | `../coffer/src/sixel.c`, `../coffer/src/lottie.c`      |
 | Cursor save/restore, altscreen swap behavior    | `../coffer/src/term.c`, `../coffer/src/modes.c`        |
-| Glyph raster, emoji routing, atlas, box drawing | `portty/rend_common.c`, `portty/rend_sdl3.c`           |
-| Selection, clipboard, scrolling UX              | `portty/term.c`                                        |
+| Glyph raster, emoji routing, atlas, box drawing | `src/rend_common.c`, `src/rend_sdl3.c`                 |
+| Selection, clipboard, scrolling UX              | `src/term.c`                                           |
 
 ### Workflow for a coffer-side fix
 
 1. Read coffer's notes on the cell invariants callers rely on (width-0 continuation cells, the `grapheme_id == 0` fast path, DECSC not restoring cursor visibility, `scrollback = -1` semantics).
 2. Fix in `../coffer/src/`, then `make check` there.
-3. `make install` in coffer, then rebuild portty. `make quick-portty` from the monorepo root does the whole chain.
+3. `make install` in coffer, then rebuild portty (`make` in portty's `build/`).
 4. Add the regression test where the bug lives: `../coffer/tests/` for engine behaviour, a coffer script (`assert-contains`/`assert-not-contains`), or `tests/test_term_cfr.c` for end-to-end coverage.
 
 ### The installed library is what you link
 
-Building portty from `portty/build/` links the **installed** coffer from `~/.local/lib/`, not the fresh one in `coffer/build/`. Editing coffer and rebuilding portty therefore changes nothing until `make install` runs in coffer. The same holds for the `coffer` CLI: `~/.local/bin/coffer` is only refreshed by `make install`.
+Building portty from its `build/` links the **installed** coffer under the prefix you installed it to (`~/.local/lib/` in the examples), not the fresh one in coffer's own build directory. Editing coffer and rebuilding portty therefore changes nothing until `make install` runs in coffer. The same holds for the `coffer` CLI: the installed copy is only refreshed by `make install`.
 
-coffer's working tree may also carry unrelated local modifications (formatting churn in `autogen.sh`, `build-aux/`). Stage only the files you touched — never `git add -A`.
+When committing a coffer-side fix, stage only the files you touched — never `git add -A`.
 
 ## Continuous integration
 
