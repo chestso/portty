@@ -268,7 +268,7 @@ static void test_attrs_overline_and_double_underline(void)
 
 /* The cell-width contract the child environment declares (common.h's
  * PORTTY_WIDTH_CONTRACT, exported as PORTTY_WIDTH): the declaration and
- * the grid behavior must agree, because a TUI (boba) sizes its columns
+ * the grid behavior must agree, because a TUI (nacre) sizes its columns
  * from the variable. This pins the full vector, not just VS15-on-⚡. */
 static void test_width_contract_declared(void)
 {

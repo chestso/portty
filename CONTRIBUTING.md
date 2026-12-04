@@ -8,7 +8,7 @@ portty uses GNU Autotools and links coffer (its VT engine) through pkg-config.
 
 ### Monorepo build (recommended)
 
-portty lives in a monorepo at `/home/thomasc/git/chestso/` alongside its siblings (boba, coffer, ditty, mudlark, mudlark-contrib), and the top-level Makefile builds them in dependency order. From that directory:
+portty lives in a monorepo at `/home/thomasc/git/chestso/` alongside its siblings (nacre, coffer, ditty, mudlark, mudlark-contrib), and the top-level Makefile builds them in dependency order. From that directory:
 
 ```bash
 make portty        # ASan+UBSan build (the default mode)
