@@ -27,6 +27,7 @@
 #include <unistd.h>
 #include <sys/types.h>
 #include <errno.h>
+#include <signal.h>
 #else
 #include <unistd.h>
 #include <sys/types.h>
@@ -87,6 +88,10 @@ bool os_compat_open_url(const char *url, char *err, size_t errlen)
     }
     if (pid == 0) {
         setsid();
+        // Default SIGPIPE/SIGXFSZ for the child, as pty.c does: an
+        // inherited SIG_IGN survives execve.
+        signal(SIGPIPE, SIG_DFL);
+        signal(SIGXFSZ, SIG_DFL);
 #if defined(__APPLE__)
         execlp("open", "open", url, (char *)NULL);
 #else
@@ -145,6 +150,10 @@ bool os_compat_spawn_process(const char *exe_path, const char *cwd)
             int cr = chdir(cwd);
             (void)cr;
         }
+        // Default SIGPIPE/SIGXFSZ for the child, as pty.c does: an
+        // inherited SIG_IGN survives execve.
+        signal(SIGPIPE, SIG_DFL);
+        signal(SIGXFSZ, SIG_DFL);
         execl(exe_path, exe_path, NULL);
         _exit(1);
     }

@@ -175,6 +175,7 @@ cd build && make check
 | `test_pty_pause`          | PTY pause/resume during selection (POSIX only)                                                      |
 | `test_pty_winsize`        | TIOCGWINSZ pixel report: device pixels, 0 = unreported (POSIX, real PTY)                            |
 | `test_pty_reap`           | SIGCHLD reaping of non-PTY children (POSIX, real forks)                                             |
+| `test_pty_sigdefault`     | Child starts with default SIGPIPE/SIGXFSZ, not the terminal's ignore (POSIX, real PTY)              |
 | `test-drop.sh`            | End-to-end file/text drop: delivery, multi-file join, quoting boundary (skipped on Windows)         |
 | `test-image-downscale.sh` | Inline image minification is area-filtered, not a bare sampler tap (end-to-end, skipped on Windows) |
 | `test-lottie-render.sh`   | Lottie raster extent and color, and the display migration (end-to-end, skipped on Windows)          |

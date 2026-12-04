@@ -246,6 +246,18 @@ PtyContext *pty_create(int rows, int cols, int grid_w_px, int grid_h_px,
     if (pid == 0) {
         // Child process - exec command or default shell
 
+        // A terminal child starts with default SIGPIPE/SIGXFSZ, not the
+        // terminal's own dispositions: the pair arrives ignored (the
+        // service manager ignores SIGPIPE, SDL3 ignores SIGXFSZ at
+        // init), and SIG_IGN survives execve. Bash restores the
+        // inherited ignore in every command it execs
+        // (reset_terminating_signals), so without this reset a shell
+        // pipeline like `grep | head` reports write errors where dying
+        // quietly is the convention. Caught handlers do not survive
+        // execve; only the ignored pair needs the reset.
+        signal(SIGPIPE, SIG_DFL);
+        signal(SIGXFSZ, SIG_DFL);
+
         // Ensure erase character is DEL (0x7F) to match terminfo kbs=^?
         // macOS defaults to ^H which causes visual backspace issues
         struct termios tios;

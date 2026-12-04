@@ -110,7 +110,7 @@ test_lottie_raster_LDADD = $(COFFER_LIBS) $(THORVG_LIBS)
 
 # test_pty_pause depends on POSIX PTY APIs.
 if !HOST_WINDOWS
-check_PROGRAMS += test_pty_pause test_pty_winsize test_pty_reap
+check_PROGRAMS += test_pty_pause test_pty_winsize test_pty_reap test_pty_sigdefault
 test_pty_pause_SOURCES = test_pty_pause.c $(TEST_COMMON) \
     $(TERM_SOURCES)
 test_pty_pause_CFLAGS = $(TEST_CFLAGS) $(COFFER_CFLAGS)
@@ -123,6 +123,10 @@ test_pty_winsize_CFLAGS = $(TEST_CFLAGS)
 # SIGCHLD reaping of the non-PTY children os_compat forks — needs real forks.
 test_pty_reap_SOURCES = test_pty_reap.c $(TEST_COMMON) ../src/pty.c
 test_pty_reap_CFLAGS = $(TEST_CFLAGS)
+
+# The child's signal dispositions at spawn (default SIGPIPE/SIGXFSZ).
+test_pty_sigdefault_SOURCES = test_pty_sigdefault.c $(TEST_COMMON) ../src/pty.c
+test_pty_sigdefault_CFLAGS = $(TEST_CFLAGS)
 endif
 
 # Lottie cache logic (pure C, no GPU dependency). Tests cache lookup,

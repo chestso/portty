@@ -745,6 +745,12 @@ the pace trace, not a unit test.
   wins, then `scene_valid` and the output size are checked.
 - **Selection state lives on `TerminalBackend`**, not in a backend's private
   data: selection is platform-agnostic and shared by every terminal backend.
+- **A spawned child starts with default SIGPIPE/SIGXFSZ.** The pair arrives
+  ignored (the service manager ignores SIGPIPE, SDL3 ignores SIGXFSZ at init)
+  and `SIG_IGN` survives `execve`; bash restores the inherited ignore in every
+  command it execs, so without the reset in `pty.c` (and the `os_compat`
+  helpers) a shell pipeline like `grep | head` reports write errors where
+  dying quietly is the convention.
 - **Every font path produces RGBA.** Monochrome coverage, COLR v1 and bitmap
   rasterization all end in RGBA pixels.
 - **The linear-light target is grow-only.** It never shrinks, which avoids the

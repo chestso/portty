@@ -79,6 +79,7 @@ tests/test_path_compat.c	MSYS2/Unix to Windows path conversion tests
 tests/test_portty_app.c	PorttyApp terminal callback tests
 tests/test_pty_pause.c	PTY pause/resume during selection tests
 tests/test_pty_reap.c	SIGCHLD child reaping tests
+tests/test_pty_sigdefault.c	PTY child signal-disposition tests
 tests/test_pty_winsize.c	PTY winsize pixel-size reporting tests
 tests/test_rend_common.c	Shared GPU-agnostic renderer helper tests
 tests/test_scroll.c	Mouse-wheel scroll logic tests
