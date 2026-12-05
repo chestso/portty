@@ -12,9 +12,9 @@
  * UI-specific extension commands into it:
  *
  *   screendump, renderdump, dumpstate, record-start, record-stop,
- *   panel, panel_hide, mousemove, mousedown, mouseup, sdl-key, winsize,
- *   display-scale, assert-hover, assert-no-hover, diag, present-held,
- *   drop, drop-text
+ *   panel, panel_hide, mousemove, mousedown, mouseup, sdl-key, sdl-text,
+ *   winsize, display-scale, assert-hover, assert-no-hover, diag,
+ *   present-held, drop, drop-text
  */
 
 #ifndef PORTTY_SCRIPT_H
@@ -67,6 +67,13 @@ typedef struct
     bool (*key_event_fn)(void *ud, const char *key, CfrKeyEvent event,
                          const char *mods);
     void *key_event_ud;
+
+    /* Synthetic SDL text input, posted the same way so the real
+     * SDL_EVENT_TEXT_INPUT path runs (NULL = unsupported). A compose or
+     * IME commit is text with no key event behind it, which is what this
+     * reproduces. */
+    void (*text_event_fn)(void *ud, const char *text);
+    void *text_event_ud;
 
     /* Synthetic drag-and-drop (NULL = unsupported). */
     void (*drop_fn)(void *ud, const char *const *paths, size_t n);

@@ -290,4 +290,47 @@ grep -q '"view_offset": [1-9]' "$tmp/modall-after.json" ||
 grep -q '57442' "$tmp/modall-out.txt" ||
 	fail "the report-all modifier press never reached the child"
 
+# A compose or IME commit is TEXT with no key event behind it — during a
+# compose sequence SDL reports no key events at all, and the committed text
+# is the only carrier there is. It reaches the child as plain UTF-8 under
+# `Report all keys as escape codes` too (the bytes kitty sends for a compose
+# commit under these flags), while the text that pairs with a reported key is
+# the same press and is not sent twice. The push is decimal 25 — the 0x19 a
+# TUI like nevermore leaves on.
+cat >"$tmp/ime.sh" <<EOF
+resize 80 24
+wait 0.3
+sendln stty -icanon -echo min 1 time 0; cat -v
+wait 0.4
+emit \\e[>25u
+sdl-text "\\xc3\\xa6"
+sdl-key down a
+sdl-text "a"
+sdl-text "\\xc3\\xa6"
+emit \\e[<u
+sdl-text "\\xc3\\xa6"
+wait 0.4
+send \\x03
+wait 0.2
+render visible
+quit
+EOF
+
+SDL_VIDEODRIVER=dummy "$bin" -S "$tmp/ime.sh" >"$tmp/ime-out.txt" 2>"$tmp/ime-err.txt" || {
+	cat "$tmp/ime-err.txt" >&2
+	cat "$tmp/ime-out.txt" >&2
+	exit 1
+}
+
+# cat -v shows the C3 A6 of an ae-ligature as M-CM-&: three commits — two
+# under report-all, one after the pop — and never more, so the paired text
+# did not leak through either.
+[ "$(grep -o 'M-CM-&' "$tmp/ime-out.txt" | wc -l)" -eq 3 ] ||
+	fail "a compose commit did not reach the child (or leaked twice)"
+grep -q '\^\[\[97;;97u' "$tmp/ime-out.txt" ||
+	fail "the report-all key event never reached the child"
+if grep -q '\^\[\[97;;97ua' "$tmp/ime-out.txt"; then
+	fail "the text paired with a reported key duplicated it"
+fi
+
 echo "PASS"

@@ -283,6 +283,15 @@ struct Sdl3BackendData
     bool native_left_down;    // the platform's view of the left button
     bool native_release_seen; // set by the sink, consumed by the event loop
 
+    // A key dispatched under `Report all keys as escape codes` that SDL
+    // follows with the press's own SDL_EVENT_TEXT_INPUT. The text handler
+    // drops that text — the child already heard the press as a key event —
+    // and clears the flag. Text with no pairing key is compose/IME output:
+    // during a compose sequence SDL reports no key events at all, so the
+    // committed text is the only carrier there is and goes to the child as
+    // plain UTF-8.
+    bool key_expects_text;
+
     float wheel_accum_y;
 
     // File drop batch: SDL delivers one DROP_FILE event per path between
@@ -307,6 +316,9 @@ struct Sdl3BackendData
     bool pending_record_frame;
     // Synthetic left button held by a debug script (mousedown without mouseup)
     bool script_button_down;
+    // The SDL text event the `sdl-text` script command posts: SDL3's text
+    // events carry a pointer the sender owns, so it must outlive the push.
+    char script_text[128];
 };
 
 static Sdl3BackendData *sdl3_data(PorttyBackend *self)
@@ -2888,6 +2900,25 @@ static bool sdl3_script_key_event(void *ud, const char *name, CfrKeyEvent event,
     return true;
 }
 
+/* The `sdl-text` script command: post a real SDL_EVENT_TEXT_INPUT so the
+ * backend's own text path runs. A compose or IME commit arrives that way —
+ * text with no key event behind it at all. */
+static void sdl3_script_text_event(void *ud, const char *text)
+{
+    Sdl3BackendData *d = ud;
+
+    /* SDL3's text events carry a pointer the sender owns, not a copy:
+     * it must stay valid until the event loop polls it, so it lives in
+     * the backend data. */
+    snprintf(d->script_text, sizeof(d->script_text), "%s", text);
+    SDL_Event ev;
+    SDL_zero(ev);
+    ev.type = SDL_EVENT_TEXT_INPUT;
+    ev.text.windowID = d->window ? SDL_GetWindowID(d->window) : 0;
+    ev.text.text = d->script_text;
+    SDL_PushEvent(&ev);
+}
+
 /* Keypad keys that produce text. SDL reports that text through
  * SDL_EVENT_TEXT_INPUT as well, so the key event is only forwarded when the
  * text is suppressed (Report all keys) or cannot be sent (Ctrl/Alt held);
@@ -3010,6 +3041,16 @@ static void sdl_dispatch_key(Sdl3BackendData *d, RendererSdl3Data *rend,
                          &shifted))
         return;
 
+    /* A key reported as a key event under `Report all keys as escape
+     * codes` is the same press as the SDL_EVENT_TEXT_INPUT that follows
+     * it; record the pairing so the text handler can drop the duplicate.
+     * A press with Ctrl or Alt held produces no text, and a release
+     * neither; a keypad digit types only with Num Lock on. */
+    if (report_all && event != CFR_KEY_RELEASE &&
+        !(ev->mod & (SDL_KMOD_CTRL | SDL_KMOD_ALT)) &&
+        (codepoint || (keypad_is_text(term_key) && (ev->mod & SDL_KMOD_NUM))))
+        d->key_expects_text = true;
+
     KeyboardResult result = portty_app_handle_key_event(
         d->app, term_key, sdl_mod_to_term(ev->mod), codepoint, shifted, event);
 
@@ -3125,6 +3166,8 @@ static int sdl3_run(PorttyBackend *self)
             .mousemove_ud = d,
             .key_event_fn = sdl3_script_key_event,
             .key_event_ud = d,
+            .text_event_fn = sdl3_script_text_event,
+            .text_event_ud = d,
             .mouse_button_fn = sdl3_script_mouse_button,
             .mouse_button_ud = d,
             .drop_fn = sdl3_script_drop,
@@ -3331,10 +3374,19 @@ static int sdl3_run(PorttyBackend *self)
                 break;
 
             case SDL_EVENT_TEXT_INPUT:
-                /* Under `Report all keys as escape codes` the keys
-                 * themselves are reported; the text would duplicate them. */
-                if (terminal_get_kitty_kb_flags(term) & TERM_KITTY_REPORT_ALL)
+                /* The text of a key reported under `Report all keys as
+                 * escape codes` duplicates the key event the child already
+                 * heard; SDL delivers both for the one press. Text with no
+                 * pairing key is compose/IME output — during a compose
+                 * sequence SDL reports no key events at all, so the
+                 * committed text is the only thing there is to send, and
+                 * it reaches the child as plain UTF-8, the bytes kitty
+                 * sends for a compose commit under these flags. Ctrl and
+                 * Alt consume the key in the key path instead. */
+                if (d->key_expects_text) {
+                    d->key_expects_text = false;
                     break;
+                }
                 if (!(SDL_GetModState() & (SDL_KMOD_CTRL | SDL_KMOD_ALT))) {
                     KeyboardResult result = portty_app_handle_text(
                         d->app, event.text.text);

@@ -28,7 +28,7 @@ struct PorttyScript
 static const char *const EXT_NAMES[] = {
     "screendump", "renderdump", "dumpstate", "record-start",
     "record-stop", "panel", "panel_hide", "mousemove",
-    "mousedown", "mouseup", "sdl-key", "winsize", "display-scale",
+    "mousedown", "mouseup", "sdl-key", "sdl-text", "winsize", "display-scale",
     "assert-hover", "assert-no-hover", "diag", "present-held",
     "drop", "drop-text", NULL
 };
@@ -444,6 +444,18 @@ static bool exec_ext(void *ud, const char *name, const char *args,
             *fatal = true;
             return false;
         }
+        return true;
+    }
+
+    if (strcmp(name, "sdl-text") == 0) {
+        if (!ext->text_event_fn) {
+            fprintf(stderr, "[%d] sdl-text: not supported\n", line);
+            return true;
+        }
+        strip_quotes(buf);
+        char *text = cfr_script_expand_escapes(buf);
+        ext->text_event_fn(ext->text_event_ud, text ? text : buf);
+        free(text);
         return true;
     }
 
