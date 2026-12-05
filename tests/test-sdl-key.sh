@@ -322,10 +322,13 @@ SDL_VIDEODRIVER=dummy "$bin" -S "$tmp/ime.sh" >"$tmp/ime-out.txt" 2>"$tmp/ime-er
 	exit 1
 }
 
-# cat -v shows the C3 A6 of an ae-ligature as M-CM-&: three commits — two
-# under report-all, one after the pop — and never more, so the paired text
-# did not leak through either.
-[ "$(grep -o 'M-CM-&' "$tmp/ime-out.txt" | wc -l)" -eq 3 ] ||
+# cat -v shows the C3 A6 of an ae-ligature as M-CM-& on GNU (and on BSD under
+# a C locale, where every byte is non-printable); BSD cat -v under a UTF-8
+# locale decodes the bytes and prints the printable ligature itself. One
+# commit is either form: three commits — two under report-all, one after the
+# pop — and never more, so the paired text did not leak through either.
+n=$(grep -o -e 'M-CM-&' -e 'æ' "$tmp/ime-out.txt" | wc -l)
+[ "$n" -eq 3 ] ||
 	fail "a compose commit did not reach the child (or leaked twice)"
 grep -q '\^\[\[97;;97u' "$tmp/ime-out.txt" ||
 	fail "the report-all key event never reached the child"
