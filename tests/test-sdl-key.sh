@@ -178,6 +178,48 @@ SDL_VIDEODRIVER=dummy "$bin" -S "$tmp/rel.sh" >"$tmp/rel-out.txt" 2>"$tmp/rel-er
 grep -q '\^\[\[97;1:3u' "$tmp/rel-out.txt" ||
 	fail "a plain text key's release was not reported under event types"
 
+# The legacy encoding folds the shifted form of a non-letter key into the
+# ctrl table: Ctrl+Shift+minus is the Ctrl+_ byte 0x1f (`cat -v` shows
+# `^_`), readline's undo, not a CSI-u escape code. Under the protocol's
+# escape-code forms the same chord is the unshifted key with both
+# modifier bits: `CSI 45;6u`.
+cat >"$tmp/fold.sh" <<EOF
+resize 80 24
+wait 0.3
+sendln stty -icanon -echo min 1 time 0; cat -v
+wait 0.4
+emit \\e[>25u
+sdl-key down minus ctrl shift
+sdl-key up minus ctrl shift
+wait 0.3
+send @KITTY
+wait 0.3
+emit \\e[<u
+sdl-key down minus ctrl shift
+sdl-key up minus ctrl shift
+wait 0.3
+send @LEGACY
+wait 0.3
+send \\x03
+wait 0.2
+render visible
+quit
+EOF
+
+SDL_VIDEODRIVER=dummy "$bin" -S "$tmp/fold.sh" >"$tmp/fold-out.txt" 2>"$tmp/fold-err.txt" || {
+	cat "$tmp/fold-err.txt" >&2
+	cat "$tmp/fold-out.txt" >&2
+	exit 1
+}
+
+grep -q '\^\[\[45;6u@KITTY' "$tmp/fold-out.txt" ||
+	fail "the report-all chord was not the unshifted key with both modifiers"
+grep -q '\^_@LEGACY' "$tmp/fold-out.txt" ||
+	fail "the legacy chord was not the Ctrl+_ byte 0x1f"
+if grep -q '\^\[\[45;6u@LEGACY' "$tmp/fold-out.txt"; then
+	fail "the legacy chord became a CSI-u escape code"
+fi
+
 # A bare modifier press is not input: without `Report all keys as escape
 # codes` the engine encodes nothing for it, so a scrolled-up view stays put.
 cat >"$tmp/mod.sh" <<EOF

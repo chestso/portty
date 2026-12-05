@@ -2747,9 +2747,11 @@ static void sdl3_input_side_effects(Sdl3BackendData *d, RendererSdl3Data *rend,
 }
 
 /* Key names the `sdl-key` script command accepts: the keys portty turns
- * into escape codes, plus a few printable keys for the `Report all keys as
- * escape codes` path (a text key only becomes a key event under that flag;
- * the rest arrive as SDL_EVENT_TEXT_INPUT). */
+ * into escape codes, plus a few printable keys whose key identity the
+ * tests drive (the `Report all keys as escape codes` path, and the
+ * legacy ctrl table's fold of a shifted non-letter). A text key only
+ * becomes a key event under that flag; the rest arrive as
+ * SDL_EVENT_TEXT_INPUT. */
 static const struct
 {
     const char *name;
@@ -2792,6 +2794,7 @@ static const struct
     { "7", SDLK_7, SDL_SCANCODE_7 },
     { "8", SDLK_8, SDL_SCANCODE_8 },
     { "9", SDLK_9, SDL_SCANCODE_9 },
+    { "minus", SDLK_MINUS, SDL_SCANCODE_MINUS },
     { "enter", SDLK_RETURN, SDL_SCANCODE_RETURN },
     { "tab", SDLK_TAB, SDL_SCANCODE_TAB },
     { "escape", SDLK_ESCAPE, SDL_SCANCODE_ESCAPE },
