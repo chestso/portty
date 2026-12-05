@@ -253,8 +253,8 @@ grep -q '"view_offset": [1-9]' "$tmp/mod-before.json" ||
 grep -q '"view_offset": [1-9]' "$tmp/mod-after.json" ||
 	fail "a bare modifier press snapped the scrollback view to the bottom"
 
-# Under `Report all keys as escape codes` a bare modifier IS input: it
-# reaches the child as a CSI-u key and snaps the view to the bottom.
+# Under `Report all keys as escape codes` a bare modifier still reaches the
+# child as a CSI-u key, but it is not input: a scrolled-up view stays put.
 cat >"$tmp/modall.sh" <<EOF
 resize 80 10
 wait 0.3
@@ -269,6 +269,8 @@ wait 0.2
 dumpstate $tmp/modall-before.json
 sdl-key down lctrl ctrl
 sdl-key up lctrl ctrl
+sdl-key down lshift shift
+sdl-key up lshift shift
 wait 0.2
 dumpstate $tmp/modall-after.json
 render visible
@@ -283,8 +285,8 @@ SDL_VIDEODRIVER=dummy "$bin" -S "$tmp/modall.sh" >"$tmp/modall-out.txt" 2>"$tmp/
 
 grep -q '"view_offset": [1-9]' "$tmp/modall-before.json" ||
 	fail "the scroll chord did not leave the view scrolled up"
-grep -q '"view_offset": 0' "$tmp/modall-after.json" ||
-	fail "a report-all modifier press did not snap the view to the bottom"
+grep -q '"view_offset": [1-9]' "$tmp/modall-after.json" ||
+	fail "a report-all modifier press snapped the view to the bottom"
 grep -q '57442' "$tmp/modall-out.txt" ||
 	fail "the report-all modifier press never reached the child"
 

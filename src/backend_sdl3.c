@@ -1474,7 +1474,7 @@ fail_wakeup:
 
 static void sdl3_drop_batch_clear(Sdl3BackendData *d);
 static void sdl3_input_side_effects(Sdl3BackendData *d, RendererSdl3Data *rend,
-                                    TerminalBackend *term);
+                                    TerminalBackend *term, bool snap_scroll);
 
 static void sdl3_destroy(PorttyBackend *self)
 {
@@ -2424,7 +2424,7 @@ static void sdl3_script_drop(void *user_data, const char *const *paths, size_t n
     if (!d || !d->app)
         return;
     portty_app_handle_drop(d->app, paths, n);
-    sdl3_input_side_effects(d, &d->rend, d->term);
+    sdl3_input_side_effects(d, &d->rend, d->term, true);
 }
 
 static void sdl3_script_drop_text(void *user_data, const char *text)
@@ -2433,7 +2433,7 @@ static void sdl3_script_drop_text(void *user_data, const char *text)
     if (!d || !d->app)
         return;
     portty_app_handle_drop_text(d->app, text);
-    sdl3_input_side_effects(d, &d->rend, d->term);
+    sdl3_input_side_effects(d, &d->rend, d->term, true);
 }
 
 static bool sdl3_script_dumpstate(void *user_data, const char *path)
@@ -2732,12 +2732,12 @@ static void sdl3_pty_gone(Sdl3BackendData *d)
     SDL_SetAtomicInt(&d->quit_requested, 1);
 }
 
-/* View-side effects of input reaching the terminal: snap back from
- * scrollback, restart the cursor blink, redraw. */
+/* View-side effects of input reaching the terminal: optionally snap back
+ * from scrollback, restart the cursor blink, redraw. */
 static void sdl3_input_side_effects(Sdl3BackendData *d, RendererSdl3Data *rend,
-                                    TerminalBackend *term)
+                                    TerminalBackend *term, bool snap_scroll)
 {
-    if (rend_sdl3_get_scroll_offset(rend) != 0) {
+    if (snap_scroll && rend_sdl3_get_scroll_offset(rend) != 0) {
         rend_sdl3_reset_scroll(rend);
         terminal_mark_dirty(term);
     }
@@ -2919,9 +2919,10 @@ static bool keypad_is_text(int term_key)
 }
 
 /* Modifier and lock keys: the engine reports these only under `Report all
- * keys as escape codes`. Without that flag a bare press encodes nothing, so
- * it is not input and must not trigger the input side effects (the
- * scrollback snap). Mirrors the engine's modifier-key set. */
+ * keys as escape codes`, and even then a bare press carries no text — it
+ * notifies the program of a modifier state change rather than delivering
+ * input, so it never snaps the scrollback view to the bottom. Mirrors the
+ * engine's modifier-key set. */
 static bool modifier_or_lock_key(int term_key)
 {
     switch (term_key) {
@@ -3019,9 +3020,14 @@ static void sdl_dispatch_key(Sdl3BackendData *d, RendererSdl3Data *rend,
     } else if (result.handled || result.len > 0) {
         /* A release is not input: it must not snap a scrollback view back
          * to the bottom. The legacy encoding drops it, and even with
-         * `Report event types` the child only learns the key came up. */
+         * `Report event types` the child only learns the key came up. A
+         * bare modifier or lock key is not input either: under `Report all
+         * keys as escape codes` the child still receives its CSI-u, but
+         * pressing ctrl or shift alone leaves a scrolled-up view where it
+         * is. */
         if (event != CFR_KEY_RELEASE)
-            sdl3_input_side_effects(d, rend, term);
+            sdl3_input_side_effects(d, rend, term,
+                                    !modifier_or_lock_key(term_key));
         if (result.len > 0 && !result.handled && d->pty) {
             ssize_t written = pty_write(d->pty, result.data, result.len);
             if (written < 0)
@@ -3064,7 +3070,7 @@ static void sdl3_drop_flush(Sdl3BackendData *d, RendererSdl3Data *rend,
     portty_app_handle_drop(d->app, (const char *const *)d->drop_paths,
                            d->drop_count);
     sdl3_drop_batch_clear(d);
-    sdl3_input_side_effects(d, rend, term);
+    sdl3_input_side_effects(d, rend, term, true);
 }
 
 static int sdl3_run(PorttyBackend *self)
@@ -3334,7 +3340,7 @@ static int sdl3_run(PorttyBackend *self)
                         d->app, event.text.text);
 
                     if (result.handled || result.force_redraw || result.len > 0) {
-                        sdl3_input_side_effects(d, rend, term);
+                        sdl3_input_side_effects(d, rend, term, true);
                         if (result.len > 0 && !result.handled && d->pty)
                             pty_write(d->pty, result.data, result.len);
                     }
@@ -3351,7 +3357,7 @@ static int sdl3_run(PorttyBackend *self)
 
             case SDL_EVENT_DROP_TEXT:
                 portty_app_handle_drop_text(d->app, event.drop.data);
-                sdl3_input_side_effects(d, rend, term);
+                sdl3_input_side_effects(d, rend, term, true);
                 break;
 
             case SDL_EVENT_DROP_COMPLETE:

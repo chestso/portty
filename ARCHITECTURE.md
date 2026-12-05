@@ -297,7 +297,10 @@ protocol. A shortcut never fires on a release: `Ctrl+Shift+C` copies once,
 on the press, and a release cannot pop the keyboard stack or reset the
 terminal. The scrollback chords (`Ctrl+Shift+Up/Down/PageUp/Down`) are the
 host's on a repeat too, so a held chord keeps scrolling; a key release is
-not input and leaves a scrolled-up view where it is.
+not input and leaves a scrolled-up view where it is, and so is a bare
+modifier or lock key — even under _Report all keys as escape codes_, where
+its CSI-u code still reaches the program, pressing ctrl or shift alone
+never snaps the view to the bottom.
 
 A printable key also carries its **unshifted** codepoint and the shifted form
 of the same physical key; the engine uses the former as the CSI-u key number
