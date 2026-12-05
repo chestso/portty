@@ -641,7 +641,7 @@ The flags live on a per-screen stack: the main and alternate screens keep indepe
 
 All platforms:
 
-- coffer (VT engine, consumed via `pkg-config coffer >= 0.24.0`; source at https://github.com/chestso/coffer)
+- coffer (VT engine, consumed via `pkg-config coffer >= 0.25.0`; source at https://github.com/chestso/coffer)
 - SDL3 (>= 3.4.0)
 - freetype2 (>= 2.13 for COLR v1 APIs)
 - harfbuzz (>= 2.0)
