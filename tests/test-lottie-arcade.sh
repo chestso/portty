@@ -58,7 +58,11 @@ cat >"$tmp/run.sh" <<EOF
 resize 90 28
 wait 0.3
 sendln env PYTHONPATH=$src python3 -m lottie_arcade --auto
-wait 2.5
+# Wait for the title rather than a fixed delay: the game is a fresh Python
+# process, and a cold runner can take seconds to start it. The title is the
+# first thing it draws, and the echoed command line does not contain it.
+wait-for "LOTTIE ARCADE" 30
+wait 1.0
 render visible
 screendump $shot_win
 send q
