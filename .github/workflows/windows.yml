@@ -36,6 +36,8 @@ jobs:
         with:
           msystem: UCRT64
           update: true
+          # mingw-w64-ucrt-x86_64-python is here for the test suite:
+          # tests/test-lottie-arcade.sh skips when python3 is missing.
           install: >-
             base-devel
             git
@@ -50,6 +52,7 @@ jobs:
             mingw-w64-ucrt-x86_64-libpng
             mingw-w64-ucrt-x86_64-sdl3
             mingw-w64-ucrt-x86_64-thorvg
+            mingw-w64-ucrt-x86_64-python
             ncurses
             zip
             unzip
