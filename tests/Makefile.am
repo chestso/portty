@@ -254,13 +254,17 @@ $(top_builddir)/src/portty_version.h:
 
 TESTS = $(check_PROGRAMS)
 
+# The arcade check drives the game in headless portty on every host: its
+# Windows path is a third of what it tests. It skips itself when python3 is
+# missing.
+TESTS += test-lottie-arcade.sh
+
 # The pace-report.sh awk script has no C counterpart; it runs from the source
 # tree (srcdir) and is skipped on Windows, where there is no awk by default.
 if !HOST_WINDOWS
 TESTS += test-pace-report.sh
 TESTS += test-thai-clusters.sh
 TESTS += test-lottie-render.sh
-TESTS += test-lottie-arcade.sh
 TESTS += test-sdl-key.sh
 TESTS += test-image-downscale.sh
 TESTS += test-drop.sh
