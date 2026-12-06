@@ -644,30 +644,17 @@ static void test_record_start_stop(void)
     ASSERT_NOT_NULL(rec);
     f.ext.recorder = rec;
 
-#ifdef _WIN32
-    char dir[MAX_PATH];
-    ASSERT_TRUE(GetTempPathA(MAX_PATH, dir) != 0);
-    strncat(dir, "portty-rec-test", MAX_PATH - strlen(dir) - 1);
-#else
-    char dir[] = "/tmp/portty_rec_test_XXXXXX";
-    ASSERT_NOT_NULL(mkdtemp(dir));
-#endif
+    char dir[1200];
+    ASSERT_TRUE(rec_test_dir(dir, sizeof(dir)));
 
-    char text[1200];
+    char text[1400];
     snprintf(text, sizeof(text), "record-start %s 12\nrecord-stop\n", dir);
     ASSERT_EQ(run_to_end(&f, text), CFR_SCRIPT_DONE);
     ASSERT_FALSE(rec->recording);
     ASSERT_EQ(rec->target_fps, 12);
 
     frame_recorder_free(rec);
-#ifdef _WIN32
-    RemoveDirectoryA(dir);
-#else
-    char manifest[1200];
-    snprintf(manifest, sizeof(manifest), "%s/frames.csv", dir);
-    remove(manifest);
-    rmdir(dir);
-#endif
+    rec_test_cleanup(dir, 0);
 }
 
 /* A recording owns its directory: a second start (while recording, or
