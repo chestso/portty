@@ -220,6 +220,7 @@ PtyContext *pty_create(int rows, int cols, int grid_w_px, int grid_h_px,
     ctx->output_read = INVALID_HANDLE_VALUE;
     ctx->process = INVALID_HANDLE_VALUE;
     ctx->thread = INVALID_HANDLE_VALUE;
+    ctx->waiter_thread = INVALID_HANDLE_VALUE;
     InitializeCriticalSection(&ctx->hpc_lock);
     InitializeCriticalSection(&ctx->exit_lock);
 
@@ -547,19 +548,29 @@ void pty_destroy(PtyContext *ctx)
     /* Close pseudo-console (waiter thread may have already done this) */
     pty_close_hpc(ctx);
 
-    /* Wait for waiter thread to finish */
+    /* The waiter thread wakes when the child exits and then closes the
+     * pseudo-console through this context, so the child has to be gone and
+     * the thread joined before anything here is freed. Waiting on the thread
+     * first would deadlock instead: it only returns once the child exits. */
+    if (ctx->process != INVALID_HANDLE_VALUE &&
+        WaitForSingleObject(ctx->process, 500) != WAIT_OBJECT_0) {
+        TerminateProcess(ctx->process, 1);
+    }
     if (ctx->waiter_thread != INVALID_HANDLE_VALUE) {
-        WaitForSingleObject(ctx->waiter_thread, 2000);
+        if (WaitForSingleObject(ctx->waiter_thread, 2000) != WAIT_OBJECT_0) {
+            /* Still blocked in the child wait: leave the context alive
+             * rather than hand the thread a freed one. */
+            vlog("PTY destroy: waiter thread did not finish, leaking\n");
+            return;
+        }
         CloseHandle(ctx->waiter_thread);
+        ctx->waiter_thread = INVALID_HANDLE_VALUE;
     }
 
-    /* Wait briefly for child to exit */
     if (ctx->process != INVALID_HANDLE_VALUE) {
-        if (WaitForSingleObject(ctx->process, 500) != WAIT_OBJECT_0) {
-            TerminateProcess(ctx->process, 1);
-            WaitForSingleObject(ctx->process, 1000);
-        }
+        WaitForSingleObject(ctx->process, 1000);
         CloseHandle(ctx->process);
+        ctx->process = INVALID_HANDLE_VALUE;
     }
     if (ctx->thread != INVALID_HANDLE_VALUE)
         CloseHandle(ctx->thread);
