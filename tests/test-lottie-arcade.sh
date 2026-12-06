@@ -2,25 +2,25 @@
 # The Lottie arcade runs inside portty: its vector arena rasterizes and its
 # text HUD lands on the grid.
 
-case "$(uname -s 2>/dev/null)" in
-MSYS* | MINGW* | CYGWIN*) exit 77 ;;
-esac
 command -v python3 >/dev/null 2>&1 || exit 77
 [ "${PORTTY_LOTTIE:-yes}" = yes ] || exit 77
 
 srcdir=${srcdir:-.}
 bin=${PORTTY_BIN:-}
 if [ -z "$bin" ]; then
-	if [ -x "$srcdir/../src/portty" ]; then
-		bin=$srcdir/../src/portty
-	elif [ -x src/portty ]; then
-		bin=src/portty
-	elif [ -x ../src/portty ]; then
-		bin=../src/portty
-	else
-		exit 77
-	fi
+	for candidate in \
+		"$srcdir/../src/portty" "$srcdir/../src/portty.exe" \
+		src/portty src/portty.exe \
+		../src/portty ../src/portty.exe; do
+		if [ -x "$candidate" ]; then
+			bin=$candidate
+			break
+		fi
+	done
 fi
+[ -n "$bin" ] || exit 77
+# make check names the binary without an extension.
+[ -x "$bin" ] || { [ -x "$bin.exe" ] && bin=$bin.exe; }
 [ -x "$bin" ] || exit 77
 
 src=
@@ -39,6 +39,18 @@ tmp=${TMPDIR:-/tmp}/portty-arcade.$$
 trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp" || exit 77
 
+# The script harness is a Windows binary on MSYS, so a path it writes to must
+# be a Windows path.
+shot=$tmp/shot.png
+case "$(uname -s 2>/dev/null)" in
+MSYS* | MINGW* | CYGWIN*)
+	shot_win=$(cygpath -w "$shot" 2>/dev/null || echo "$shot")
+	;;
+*)
+	shot_win=$shot
+	;;
+esac
+
 printf 'quit\n' >"$tmp/quit.sh"
 SDL_VIDEODRIVER=dummy "$bin" -S "$tmp/quit.sh" >/dev/null 2>&1 || exit 77
 
@@ -48,7 +60,7 @@ wait 0.3
 sendln env PYTHONPATH=$src python3 -m lottie_arcade --auto
 wait 2.5
 render visible
-screendump $tmp/shot.png
+screendump $shot_win
 send q
 wait 0.5
 quit

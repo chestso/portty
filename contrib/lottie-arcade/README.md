@@ -22,6 +22,19 @@ lottie-arcade
 It needs a terminal that speaks the coffer Lottie protocol — portty. In another
 emulator the APC sequences are silently ignored and nothing appears.
 
+### Windows
+
+portty on Windows carries the child's output through ConPTY, which strips APC
+and hands the program a console instead of a tty. The transport covers both:
+documents travel in coffer's OSC 5555 carrier, which ConPTY does pass through;
+raw input comes from `SetConsoleMode` (virtual terminal input, no line editing,
+no quick-edit freeze) read by a thread, because a console handle is not
+selectable; the console is switched to UTF-8 so the HUD's arrows and hearts
+survive; and output goes out in console-buffer-sized pieces, since a console
+handle drops a single large write. Run it from the same MSYS2 shell as
+everywhere else — `python3` there is the UCRT64 interpreter, and `PYTHONPATH`
+is translated for it.
+
 ## Controls
 
 | Key         | Action                       |
@@ -55,7 +68,8 @@ Two animations are placed over the same cell region:
   its placement.
 
 A tick is therefore: read keys, step the simulation, build a `fx` document
-(2–10 KB of JSON), base64 it into one APC sequence, and update the HUD if a
+(2–10 KB of JSON), base64 it into one APC sequence (an OSC 5555 on Windows,
+which is the same payload in the carrier ConPTY keeps), and update the HUD if a
 number changed.
 
 Steering is held state, not key repeat: on entry the game pushes the kitty
@@ -75,14 +89,14 @@ line is the difference between a game and a screenshot of a gradient.
 
 Files:
 
-| File                             | Role                                         |
-| -------------------------------- | -------------------------------------------- |
-| `src/lottie_arcade/doc.py`       | Lottie shapes, groups, layers, documents     |
-| `src/lottie_arcade/game.py`      | simulation, collisions, levels, particles    |
-| `src/lottie_arcade/render.py`    | game state → `bg` and `fx` documents         |
-| `src/lottie_arcade/transport.py` | APC output, raw mode, cursor and screen text |
-| `src/lottie_arcade/keys.py`      | raw bytes → key names                        |
-| `src/lottie_arcade/cli.py`       | event loop, layout, HUD                      |
+| File                             | Role                                      |
+| -------------------------------- | ----------------------------------------- |
+| `src/lottie_arcade/doc.py`       | Lottie shapes, groups, layers, documents  |
+| `src/lottie_arcade/game.py`      | simulation, collisions, levels, particles |
+| `src/lottie_arcade/render.py`    | game state → `bg` and `fx` documents      |
+| `src/lottie_arcade/transport.py` | APC/OSC output, raw mode, cursor, text    |
+| `src/lottie_arcade/keys.py`      | raw bytes → key names                     |
+| `src/lottie_arcade/cli.py`       | event loop, layout, HUD                   |
 
 ## Tests
 

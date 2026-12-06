@@ -706,7 +706,7 @@ portty -- plotty animation.json
 
 ## lottie-arcade — Lottie Game
 
-[lottie-arcade](contrib/lottie-arcade) is a playable vector Breakout: the arena, ball, bricks and sparks are Lottie shapes rasterized by ThorVG, the score line below is real terminal text, and the rules run in Python. It redraws its actor document every tick through the APC protocol while the static half stays cached, which is how a Lottie animation can carry a game without an expression engine.
+[lottie-arcade](contrib/lottie-arcade) is a playable vector Breakout: the arena, ball, bricks and sparks are Lottie shapes rasterized by ThorVG, the score line below is real terminal text, and the rules run in Python. It redraws its actor document every tick through the APC protocol while the static half stays cached, which is how a Lottie animation can carry a game without an expression engine. On Windows the same documents travel in the OSC 5555 carrier that ConPTY keeps, and the game drives the console directly for raw input.
 
 ```bash
 # From a shell inside portty

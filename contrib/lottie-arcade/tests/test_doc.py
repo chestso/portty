@@ -13,7 +13,7 @@ import random
 
 from lottie_arcade import doc, render
 from lottie_arcade.game import Phase, Game
-from lottie_arcade.transport import MAX_APC_BASE64, Terminal
+from lottie_arcade.transport import APC_CLOSE, APC_OPEN, MAX_APC_BASE64, Terminal
 
 
 class Recorder(Terminal):
@@ -28,8 +28,8 @@ class Recorder(Terminal):
     def commands(self) -> list[dict]:
         out = []
         for frame in self.frames:
-            assert frame.startswith(b"\x1b_") and frame.endswith(b"\x1b\\")
-            body = base64.b64decode(frame[2:-2])
+            assert frame.startswith(APC_OPEN) and frame.endswith(APC_CLOSE)
+            body = base64.b64decode(frame[len(APC_OPEN) : -len(APC_CLOSE)])
             out.append(json.loads(body))
         return out
 
