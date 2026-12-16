@@ -10,6 +10,7 @@
 
 #include <stddef.h>
 #include <stdbool.h>
+#include <stdint.h>
 
 /*
  * os_compat.h — cross-platform OS abstraction for exe path resolution
@@ -61,5 +62,10 @@ bool os_compat_open_url(const char *url, char *err, size_t errlen);
  * @return 0 on success, -1 on failure
  */
 int os_random_bytes(unsigned char *out, size_t n);
+
+/*
+ * Milliseconds from a monotonic clock (origin unspecified).
+ */
+uint64_t os_monotonic_ms(void);
 
 #endif /* OS_COMPAT_H */

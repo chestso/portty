@@ -14,6 +14,7 @@
 #include "../src/term.h"
 #include "../src/term_cfr.h"
 #include "../src/portty_pty.h"
+#include "base64.h"
 #include <coffer/coffer.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -37,6 +38,11 @@ typedef struct
     bool pause_called;
     bool resume_called;
     char clipboard_text[64];
+    char clipboard_mimes_list[128];
+    char clipboard_data_buf[64];
+    int clipboard_mimes_calls;
+    int clipboard_data_calls;
+    int clipboard_release_calls;
     const char *working_dir;
     // Hover tracking
     bool panel_show_called;
@@ -97,6 +103,45 @@ static bool backend_clipboard_set(PorttyBackend *self, const char *text)
     strncpy(g_state.clipboard_text, text, sizeof(g_state.clipboard_text) - 1);
     g_state.clipboard_text[sizeof(g_state.clipboard_text) - 1] = '\0';
     return true;
+}
+
+static char *backend_clipboard_mimes(PorttyBackend *self, bool primary)
+{
+    (void)self;
+    (void)primary;
+    g_state.clipboard_mimes_calls++;
+    if (g_state.clipboard_mimes_list[0] == '\0')
+        return NULL;
+    return strdup(g_state.clipboard_mimes_list);
+}
+
+static void *backend_clipboard_data(PorttyBackend *self, const char *mime,
+                                    bool primary, size_t *len)
+{
+    (void)self;
+    (void)primary;
+    g_state.clipboard_data_calls++;
+    /* The SDL3 backend refuses a type over 16 MiB by returning NULL. */
+    if (strcmp(mime, "oversized/type") == 0)
+        return NULL;
+    if (strcmp(mime, "text/plain;charset=utf-8") != 0 &&
+        strcmp(mime, "text/plain") != 0)
+        return NULL;
+    size_t n = strlen(g_state.clipboard_data_buf);
+    char *copy = malloc(n ? n : 1);
+    if (!copy)
+        return NULL;
+    if (n)
+        memcpy(copy, g_state.clipboard_data_buf, n);
+    *len = n;
+    return copy;
+}
+
+static void backend_clipboard_release(PorttyBackend *self, void *p)
+{
+    (void)self;
+    g_state.clipboard_release_calls++;
+    free(p);
 }
 
 static void backend_set_working_dir(PorttyBackend *self, const char *dir)
@@ -256,6 +301,9 @@ static void reset_state(void)
         .pause_pty = backend_pause_pty,
         .resume_pty = backend_resume_pty,
         .clipboard_set = backend_clipboard_set,
+        .clipboard_mimes = backend_clipboard_mimes,
+        .clipboard_data = backend_clipboard_data,
+        .clipboard_release = backend_clipboard_release,
         .set_working_dir = backend_set_working_dir,
         .panel_show = backend_panel_show,
         .panel_hide = backend_panel_hide,
@@ -578,7 +626,7 @@ static void test_clear_then_revalidate_no_link(void)
 
 // ---- Real coffer terminal for keypress-during-selection tests ----
 
-static char g_emit_buf[256];
+static char g_emit_buf[1024];
 static size_t g_emit_len = 0;
 
 static void on_emit(const char *data, size_t len, void *user)
@@ -595,6 +643,162 @@ static void clear_emit(void)
 {
     g_emit_len = 0;
     g_emit_buf[0] = '\0';
+}
+
+static void feed_str(TerminalBackend *term, const char *s)
+{
+    terminal_process_input(term, s, strlen(s));
+}
+
+static TerminalBackend *create_emit_term(void);
+
+/* ── OSC 5522 clipboard read policy ── */
+
+static void test_clipboard_read_paste_policy(void)
+{
+    reset_state();
+    snprintf(g_state.clipboard_mimes_list,
+             sizeof(g_state.clipboard_mimes_list), "%s",
+             "text/plain;charset=utf-8");
+    snprintf(g_state.clipboard_data_buf,
+             sizeof(g_state.clipboard_data_buf), "%s", "hello");
+    PorttyConf conf = { 0 };
+    conf.clipboard_read = PORTTY_CLIP_READ_PASTE;
+    TerminalBackend *term = create_emit_term();
+    PorttyApp app = { .term = term, .backend = &g_stub_backend, .conf = &conf };
+    portty_app_install_clipboard_read(&app);
+    ASSERT_EQ(app.clip_policy.mode, PORTTY_CLIP_READ_PASTE);
+
+    /* A type-list request is always answered. */
+    clear_emit();
+    feed_str(term, "\x1b]5522;type=read;Lg==\x1b\\");
+    ASSERT_STR_EQ(g_emit_buf,
+                  "\x1b]5522;type=read:status=OK\x1b\\"
+                  "\x1b]5522;type=read:status=DATA:mime=Lg==;"
+                  "dGV4dC9wbGFpbjtjaGFyc2V0PXV0Zi04Cg==\x1b\\"
+                  "\x1b]5522;type=read:status=DONE\x1b\\");
+    ASSERT_EQ(g_state.clipboard_mimes_calls, 1);
+    ASSERT_EQ(g_state.clipboard_data_calls, 0);
+    ASSERT_EQ(g_state.clipboard_release_calls, 1);
+
+    /* A data request without a password gets exactly EPERM; the backend is
+     * never asked for the bytes. */
+    clear_emit();
+    feed_str(term,
+             "\x1b]5522;type=read;"
+             "dGV4dC9wbGFpbjtjaGFyc2V0PXV0Zi04\x1b\\");
+    ASSERT_STR_EQ(g_emit_buf, "\x1b]5522;type=read:status=EPERM\x1b\\");
+    ASSERT_EQ(g_state.clipboard_data_calls, 0);
+    ASSERT_EQ(g_state.clipboard_mimes_calls, 1);
+
+    /* The paste event's OTP authorizes one data request (with pw and
+     * name), answered with the backend's bytes; a second identical request
+     * is refused. */
+    const char *otp = portty_clip_policy_issue(&app.clip_policy);
+    ASSERT_NOT_NULL(otp);
+    char *pw_b64 = base64_encode((const uint8_t *)otp, strlen(otp));
+    ASSERT_NOT_NULL(pw_b64);
+    char request[256];
+    snprintf(request, sizeof(request),
+             "\x1b]5522;type=read:pw=%s:name=UGFzdGUgZXZlbnQ=;"
+             "dGV4dC9wbGFpbjtjaGFyc2V0PXV0Zi04\x1b\\",
+             pw_b64);
+    char expected[512];
+    snprintf(expected, sizeof(expected),
+             "\x1b]5522;type=read:status=OK:pw=%s\x1b\\"
+             "\x1b]5522;type=read:status=DATA:"
+             "mime=dGV4dC9wbGFpbjtjaGFyc2V0PXV0Zi04:pw=%s;"
+             "aGVsbG8=\x1b\\"
+             "\x1b]5522;type=read:status=DONE:pw=%s\x1b\\",
+             pw_b64, pw_b64, pw_b64);
+    clear_emit();
+    feed_str(term, request);
+    ASSERT_STR_EQ(g_emit_buf, expected);
+    ASSERT_EQ(g_state.clipboard_data_calls, 1);
+    ASSERT_EQ(g_state.clipboard_mimes_calls, 2);
+    ASSERT_EQ(g_state.clipboard_release_calls, 3);
+
+    clear_emit();
+    feed_str(term, request);
+    char eperm_expected[256];
+    snprintf(eperm_expected, sizeof(eperm_expected),
+             "\x1b]5522;type=read:status=EPERM:pw=%s\x1b\\", pw_b64);
+    ASSERT_STR_EQ(g_emit_buf, eperm_expected);
+    ASSERT_EQ(g_state.clipboard_data_calls, 1);
+    free(pw_b64);
+
+    terminal_destroy(term);
+    free(term);
+}
+
+static void test_clipboard_read_off_policy(void)
+{
+    reset_state();
+    snprintf(g_state.clipboard_mimes_list,
+             sizeof(g_state.clipboard_mimes_list), "%s",
+             "text/plain;charset=utf-8");
+    PorttyConf conf = { 0 };
+    conf.clipboard_read = PORTTY_CLIP_READ_OFF;
+    TerminalBackend *term = create_emit_term();
+    PorttyApp app = { .term = term, .backend = &g_stub_backend, .conf = &conf };
+    portty_app_install_clipboard_read(&app);
+    ASSERT_EQ(app.clip_policy.mode, PORTTY_CLIP_READ_OFF);
+
+    clear_emit();
+    feed_str(term, "\x1b[?5522$p");
+    ASSERT_STR_EQ(g_emit_buf, "\x1b[?5522;0$y");
+    clear_emit();
+    feed_str(term, "\x1b]5522;type=read;Lg==\x1b\\");
+    ASSERT_STR_EQ(g_emit_buf, "");
+    ASSERT_EQ(g_state.clipboard_mimes_calls, 0);
+    ASSERT_EQ(g_state.clipboard_data_calls, 0);
+
+    terminal_destroy(term);
+    free(term);
+}
+
+static void test_clipboard_read_always_policy(void)
+{
+    reset_state();
+    snprintf(g_state.clipboard_mimes_list,
+             sizeof(g_state.clipboard_mimes_list), "%s",
+             "text/plain;charset=utf-8 oversized/type");
+    snprintf(g_state.clipboard_data_buf,
+             sizeof(g_state.clipboard_data_buf), "%s", "hi");
+    PorttyConf conf = { 0 };
+    conf.clipboard_read = PORTTY_CLIP_READ_ALWAYS;
+    TerminalBackend *term = create_emit_term();
+    PorttyApp app = { .term = term, .backend = &g_stub_backend, .conf = &conf };
+    portty_app_install_clipboard_read(&app);
+    ASSERT_EQ(app.clip_policy.mode, PORTTY_CLIP_READ_ALWAYS);
+
+    /* No password needed. */
+    clear_emit();
+    feed_str(term,
+             "\x1b]5522;type=read;"
+             "dGV4dC9wbGFpbjtjaGFyc2V0PXV0Zi04\x1b\\");
+    ASSERT_STR_EQ(g_emit_buf,
+                  "\x1b]5522;type=read:status=OK\x1b\\"
+                  "\x1b]5522;type=read:status=DATA:"
+                  "mime=dGV4dC9wbGFpbjtjaGFyc2V0PXV0Zi04;aGk=\x1b\\"
+                  "\x1b]5522;type=read:status=DONE\x1b\\");
+    ASSERT_EQ(g_state.clipboard_data_calls, 1);
+
+    /* A type the backend refuses (over its cap -> NULL) is simply absent
+     * from the reply. */
+    clear_emit();
+    feed_str(term,
+             "\x1b]5522;type=read;"
+             "dGV4dC9wbGFpbjtjaGFyc2V0PXV0Zi04IG92ZXJzaXplZC90eXBl\x1b\\");
+    ASSERT_STR_EQ(g_emit_buf,
+                  "\x1b]5522;type=read:status=OK\x1b\\"
+                  "\x1b]5522;type=read:status=DATA:"
+                  "mime=dGV4dC9wbGFpbjtjaGFyc2V0PXV0Zi04;aGk=\x1b\\"
+                  "\x1b]5522;type=read:status=DONE\x1b\\");
+    ASSERT_EQ(g_state.clipboard_data_calls, 3);
+
+    terminal_destroy(term);
+    free(term);
 }
 
 /* A terminal with no key mock: what the engine actually writes goes into
@@ -1495,6 +1699,9 @@ int main(int argc, char *argv[])
     RUN_TEST(test_selection_change_pauses_and_resumes);
     RUN_TEST(test_selection_change_ignores_duplicate_active);
     RUN_TEST(test_clipboard_set_forwards_text);
+    RUN_TEST(test_clipboard_read_paste_policy);
+    RUN_TEST(test_clipboard_read_off_policy);
+    RUN_TEST(test_clipboard_read_always_policy);
     RUN_TEST(test_cwd_change_forwards_dir);
     RUN_TEST(test_bell_notifies_panel);
     RUN_TEST(test_bell_body_carries_window_title);

@@ -18,6 +18,7 @@
 
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 #include <limits.h>
 
 #ifdef _WIN32
@@ -106,6 +107,18 @@ bool os_compat_open_url(const char *url, char *err, size_t errlen)
         _exit(1);
     }
     return true;
+#endif
+}
+
+uint64_t os_monotonic_ms(void)
+{
+#ifdef _WIN32
+    return (uint64_t)GetTickCount64();
+#else
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0)
+        return 0;
+    return (uint64_t)ts.tv_sec * 1000u + (uint64_t)(ts.tv_nsec / 1000000);
 #endif
 }
 

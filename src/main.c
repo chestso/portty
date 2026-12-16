@@ -584,6 +584,7 @@ static int portty_run_sdl3(PorttyArgs *args, PorttyConf *conf)
     terminal_set_clipboard_set_callback(term, portty_app_clipboard_set, &app);
     terminal_set_cwd_callback(term, portty_app_cwd_change, &app);
     terminal_set_bell_callback(term, portty_app_bell, &app);
+    portty_app_install_clipboard_read(&app);
 
     app.pager = pager_create(&backend, &app);
 

@@ -96,6 +96,14 @@ struct PorttyBackend
     char *(*clipboard_get)(PorttyBackend *self);
     bool (*clipboard_set)(PorttyBackend *self, const char *text);
     void (*clipboard_free)(PorttyBackend *self, char *text);
+    /* OSC 5522 reads: the space-separated MIME list of the clipboard (or
+     * primary selection; NULL when none), the data of one type (NULL when
+     * unavailable or over 16 MiB), and the releaser for both. Only ever
+     * called from the terminal parse path on the main thread. */
+    char *(*clipboard_mimes)(PorttyBackend *self, bool primary);
+    void *(*clipboard_data)(PorttyBackend *self, const char *mime,
+                            bool primary, size_t *len);
+    void (*clipboard_release)(PorttyBackend *self, void *p);
 
     // ── PTY thread ─────────────────────────────────────────────
     bool (*register_pty)(PorttyBackend *self, PtyContext *pty);

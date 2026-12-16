@@ -14,6 +14,7 @@
 #include "diag.h"
 #include "dump.h"
 #include "lottie_raster.h"
+#include "os_compat.h"
 #include "pager.h"
 #include "portty_backend.h"
 #include "portty_panel.h"
@@ -90,6 +91,76 @@ static void app_send_paste(PorttyApp *app, const char *data, size_t len)
     terminal_start_paste(app->term);
     pty_write(app->pty, data, len);
     terminal_end_paste(app->term);
+}
+
+/* ── OSC 5522 clipboard read hooks (app policy + backend data) ── */
+
+static uint64_t app_clip_now_ms(void *ud)
+{
+    (void)ud;
+    return os_monotonic_ms();
+}
+
+static int app_clip_random_bytes(void *ud, unsigned char *out, size_t n)
+{
+    (void)ud;
+    return os_random_bytes(out, n);
+}
+
+static bool app_clip_allowed(bool list_only, const char *password,
+                             const char *name, bool primary, void *user)
+{
+    (void)name;
+    (void)primary;
+    PorttyApp *app = user;
+    if (!app)
+        return false;
+    return portty_clip_policy_allows(&app->clip_policy, list_only, password);
+}
+
+static char *app_clip_mimes(bool primary, void *user)
+{
+    PorttyApp *app = user;
+    if (!app || !app->backend || !app->backend->clipboard_mimes)
+        return NULL;
+    return app->backend->clipboard_mimes(app->backend, primary);
+}
+
+static void *app_clip_data(const char *mime, bool primary, size_t *len,
+                           void *user)
+{
+    PorttyApp *app = user;
+    if (!app || !app->backend || !app->backend->clipboard_data)
+        return NULL;
+    return app->backend->clipboard_data(app->backend, mime, primary, len);
+}
+
+static void app_clip_release(void *p, void *user)
+{
+    PorttyApp *app = user;
+    if (!app || !app->backend || !app->backend->clipboard_release)
+        return;
+    app->backend->clipboard_release(app->backend, p);
+}
+
+void portty_app_install_clipboard_read(PorttyApp *app)
+{
+    if (!app || !app->term)
+        return;
+    PorttyClipReadMode mode =
+        app->conf ? app->conf->clipboard_read : PORTTY_CLIP_READ_PASTE;
+    portty_clip_policy_init(&app->clip_policy, mode, app_clip_now_ms,
+                            app_clip_random_bytes, NULL);
+    if (mode == PORTTY_CLIP_READ_OFF)
+        return;
+    TerminalClipboardReadOps ops = {
+        .allowed = app_clip_allowed,
+        .mimes = app_clip_mimes,
+        .data = app_clip_data,
+        .release = app_clip_release,
+        .user = app,
+    };
+    terminal_set_clipboard_read(app->term, &ops);
 }
 
 /* Paste the clipboard (Ctrl+Shift+V, middle click). Ignored while the

@@ -585,6 +585,10 @@ static void set_window_icon(SDL_Window *win)
 
 // ── Clipboard deferred-free helpers ──────────────────────────────────────
 
+/* One clipboard type's byte cap for the OSC 5522 read path (and the
+ * clipboard-image script fixture). */
+#define CLIPBOARD_MAX_BYTES ((size_t)16 * 1024u * 1024u)
+
 typedef struct
 {
     uint8_t *data;
@@ -1777,6 +1781,127 @@ static void sdl3_clipboard_free(PorttyBackend *self, char *text)
     SDL_free(text);
 }
 
+/* ── OSC 5522 clipboard reads (main thread only: the parse path) ── */
+
+static char *sdl3_clipboard_mimes(PorttyBackend *self, bool primary)
+{
+    (void)self;
+    if (primary) {
+        char *text = SDL_GetPrimarySelectionText();
+        if (!text)
+            return NULL;
+        bool has_text = text[0] != '\0';
+        SDL_free(text);
+        if (!has_text)
+            return NULL;
+        static const char list[] = "text/plain;charset=utf-8";
+        char *out = SDL_malloc(sizeof(list));
+        if (out)
+            memcpy(out, list, sizeof(list));
+        return out;
+    }
+
+    size_t count = 0;
+    char **types = SDL_GetClipboardMimeTypes(&count);
+    if (!types)
+        return NULL;
+    char *out = NULL;
+    size_t out_len = 0;
+    for (size_t i = 0; i < count; i++) {
+        const char *t = types[i];
+        if (!t || !t[0])
+            continue;
+        bool printable = true;
+        for (const char *p = t; *p; p++) {
+            unsigned char c = (unsigned char)*p;
+            if (c < 0x21 || c > 0x7e) {
+                printable = false;
+                break;
+            }
+        }
+        if (!printable)
+            continue;
+        size_t tlen = strlen(t);
+        bool dup = false;
+        size_t pos = 0;
+        while (pos < out_len) {
+            size_t start = pos;
+            while (pos < out_len && out[pos] != ' ')
+                pos++;
+            if (pos - start == tlen && memcmp(out + start, t, tlen) == 0) {
+                dup = true;
+                break;
+            }
+            if (pos < out_len)
+                pos++;
+        }
+        if (dup)
+            continue;
+        size_t need = out_len + (out_len ? 1 : 0) + tlen + 1;
+        char *grown = SDL_realloc(out, need);
+        if (!grown) {
+            SDL_free(out);
+            SDL_free(types);
+            return NULL;
+        }
+        out = grown;
+        if (out_len)
+            out[out_len++] = ' ';
+        memcpy(out + out_len, t, tlen);
+        out_len += tlen;
+        out[out_len] = '\0';
+    }
+    SDL_free(types);
+    return out;
+}
+
+static void *sdl3_clipboard_data(PorttyBackend *self, const char *mime,
+                                 bool primary, size_t *len)
+{
+    (void)self;
+    if (!mime || !len)
+        return NULL;
+    *len = 0;
+    if (primary) {
+        if (strcmp(mime, "text/plain;charset=utf-8") != 0 &&
+            strcmp(mime, "text/plain") != 0)
+            return NULL;
+        char *text = SDL_GetPrimarySelectionText();
+        if (!text)
+            return NULL;
+        size_t n = strlen(text);
+        if (n == 0) {
+            SDL_free(text);
+            return NULL;
+        }
+        if (n > CLIPBOARD_MAX_BYTES) {
+            vlog("clipboard read: primary text (%zu bytes) exceeds 16 MiB\n",
+                 n);
+            SDL_free(text);
+            return NULL;
+        }
+        *len = n;
+        return text;
+    }
+    size_t n = 0;
+    void *data = SDL_GetClipboardData(mime, &n);
+    if (!data)
+        return NULL;
+    if (n > CLIPBOARD_MAX_BYTES) {
+        vlog("clipboard read: %s (%zu bytes) exceeds 16 MiB\n", mime, n);
+        SDL_free(data);
+        return NULL;
+    }
+    *len = n;
+    return data;
+}
+
+static void sdl3_clipboard_release(PorttyBackend *self, void *p)
+{
+    (void)self;
+    SDL_free(p);
+}
+
 // ── PTY ──────────────────────────────────────────────────────────────────
 
 static bool sdl3_register_pty(PorttyBackend *self, PtyContext *pty)
@@ -2515,8 +2640,6 @@ static void sdl3_script_drop_text(void *user_data, const char *text)
 
 /* Script clipboard test seam: put text or an image file on the system
  * clipboard, clear it, and paste through the real paste action. */
-#define CLIPBOARD_IMAGE_MAX ((size_t)16 * 1024u * 1024u)
-
 static void sdl3_script_clipboard_set(void *user_data, const char *text)
 {
     (void)user_data;
@@ -2544,7 +2667,7 @@ static void sdl3_script_clipboard_image(void *user_data, const char *path)
     size_t n;
     int failed = 0;
     while ((n = fread(buf, 1, sizeof(buf), f)) > 0) {
-        if (n > CLIPBOARD_IMAGE_MAX - len) {
+        if (n > CLIPBOARD_MAX_BYTES - len) {
             fprintf(stderr, "clipboard-image: '%s' exceeds 16 MiB\n", path);
             failed = 1;
             break;
@@ -2553,8 +2676,8 @@ static void sdl3_script_clipboard_image(void *user_data, const char *path)
             size_t ncap = cap ? cap : 65536;
             while (ncap < len + n)
                 ncap *= 2;
-            if (ncap > CLIPBOARD_IMAGE_MAX)
-                ncap = CLIPBOARD_IMAGE_MAX;
+            if (ncap > CLIPBOARD_MAX_BYTES)
+                ncap = CLIPBOARD_MAX_BYTES;
             uint8_t *nd = realloc(data, ncap);
             if (!nd) {
                 failed = 1;
@@ -3894,6 +4017,9 @@ PorttyBackend backend_sdl3 = {
     .clipboard_get = sdl3_clipboard_get,
     .clipboard_set = sdl3_clipboard_set,
     .clipboard_free = sdl3_clipboard_free,
+    .clipboard_mimes = sdl3_clipboard_mimes,
+    .clipboard_data = sdl3_clipboard_data,
+    .clipboard_release = sdl3_clipboard_release,
 
     .register_pty = sdl3_register_pty,
     .pause_pty = sdl3_pause_pty,

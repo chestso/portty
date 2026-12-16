@@ -87,10 +87,17 @@ typedef struct PorttyApp
     // size from the windowing system (which clamps window sizes to the
     // screen).
     bool record_offscreen;
+
+    // OSC 5522 clipboard read consent policy (mode, one-time passwords).
+    PorttyClipPolicy clip_policy;
 } PorttyApp;
 
 // Terminal output callbacks (registered with coffer).
 void portty_app_term_output_to_pty(const char *data, size_t len, void *user_data);
+// Install the OSC 5522 clipboard read hooks on the primary terminal: the
+// policy comes from `conf->clipboard_read`; `off` leaves the engine without
+// the callbacks (DECRQM ?5522 answers 0). Embedded terminals never install.
+void portty_app_install_clipboard_read(PorttyApp *app);
 void portty_app_selection_change(bool active, void *user_data);
 void portty_app_clipboard_set(const char *text, size_t len, void *user_data);
 void portty_app_cwd_change(const char *dir, void *user_data);
