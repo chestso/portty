@@ -11,7 +11,7 @@ TEST_CFLAGS = -I$(top_srcdir)/src $(COFFER_CFLAGS) -Wall -Wextra
 TERM_SOURCES = ../src/term.c ../src/term_cfr.c ../src/base64.c \
     ../src/path_compat.c ../src/heap_harden.c ../src/portty_bug.c
 
-EXTRA_DIST = test_helpers.h font_stubs.c test-pace-report.sh test-thai-clusters.sh test-lottie-render.sh test-lottie-arcade.sh test-sdl-key.sh test-drop.sh test-image-downscale.sh
+EXTRA_DIST = test_helpers.h font_stubs.c test-pace-report.sh test-thai-clusters.sh test-lottie-render.sh test-lottie-arcade.sh test-sdl-key.sh test-drop.sh test-image-downscale.sh test-clipboard-seam.sh
 
 # The Thai-cluster regression test drives the built portty binary.
 AM_TESTS_ENVIRONMENT = PORTTY_BIN='$(abs_top_builddir)/src/portty' PORTTY_LOTTIE='$(HAVE_THORVG)'
@@ -268,6 +268,7 @@ TESTS += test-lottie-render.sh
 TESTS += test-sdl-key.sh
 TESTS += test-image-downscale.sh
 TESTS += test-drop.sh
+TESTS += test-clipboard-seam.sh
 endif
 
 # Build the test binaries WITHOUT running them. CI uses this in the

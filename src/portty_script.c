@@ -30,7 +30,8 @@ static const char *const EXT_NAMES[] = {
     "record-stop", "panel", "panel_hide", "mousemove",
     "mousedown", "mouseup", "sdl-key", "sdl-text", "winsize", "display-scale",
     "assert-hover", "assert-no-hover", "diag", "present-held",
-    "drop", "drop-text", NULL
+    "drop", "drop-text", "clipboard-set", "clipboard-image",
+    "clipboard-clear", "paste", NULL
 };
 
 /* ── Engine host hooks (adapt ScriptUIExt to CfrScriptHost) ── */
@@ -502,6 +503,46 @@ static bool exec_ext(void *ud, const char *name, const char *args,
         char *text = cfr_script_expand_escapes(buf);
         ext->drop_text_fn(ext->drop_text_ud, text ? text : buf);
         free(text);
+        return true;
+    }
+
+    if (strcmp(name, "clipboard-set") == 0) {
+        if (!ext->clipboard_set_fn) {
+            fprintf(stderr, "[%d] clipboard-set: not supported\n", line);
+            return true;
+        }
+        strip_quotes(buf);
+        char *text = cfr_script_expand_escapes(buf);
+        ext->clipboard_set_fn(ext->clipboard_set_ud, text ? text : buf);
+        free(text);
+        return true;
+    }
+
+    if (strcmp(name, "clipboard-image") == 0) {
+        if (!ext->clipboard_image_fn) {
+            fprintf(stderr, "[%d] clipboard-image: not supported\n", line);
+            return true;
+        }
+        strip_quotes(buf);
+        ext->clipboard_image_fn(ext->clipboard_image_ud, buf);
+        return true;
+    }
+
+    if (strcmp(name, "clipboard-clear") == 0) {
+        if (!ext->clipboard_clear_fn) {
+            fprintf(stderr, "[%d] clipboard-clear: not supported\n", line);
+            return true;
+        }
+        ext->clipboard_clear_fn(ext->clipboard_clear_ud);
+        return true;
+    }
+
+    if (strcmp(name, "paste") == 0) {
+        if (!ext->paste_fn) {
+            fprintf(stderr, "[%d] paste: not supported\n", line);
+            return true;
+        }
+        ext->paste_fn(ext->paste_ud);
         return true;
     }
 

@@ -585,6 +585,12 @@ static void set_window_icon(SDL_Window *win)
 
 // ── Clipboard deferred-free helpers ──────────────────────────────────────
 
+typedef struct
+{
+    uint8_t *data;
+    size_t len;
+} ClipboardImage;
+
 static const void *clipboard_data_callback(void *userdata, const char *mime_type,
                                            size_t *size)
 {
@@ -595,9 +601,24 @@ static const void *clipboard_data_callback(void *userdata, const char *mime_type
     return text;
 }
 
-static void clipboard_cleanup_callback(void *userdata)
+static const void *clipboard_image_data_callback(void *userdata,
+                                                 const char *mime_type,
+                                                 size_t *size)
 {
-    char *ptr = (char *)userdata;
+    (void)mime_type;
+    const ClipboardImage *img = (const ClipboardImage *)userdata;
+    if (!img) {
+        if (size)
+            *size = 0;
+        return NULL;
+    }
+    if (size)
+        *size = img->len;
+    return img->data;
+}
+
+static void clipboard_defer_free(char *ptr)
+{
     if (!ptr)
         return;
     ClipboardDeferredFree *entry = malloc(sizeof(*entry));
@@ -609,6 +630,20 @@ static void clipboard_cleanup_callback(void *userdata)
     entry->age = 0;
     entry->next = clipboard_deferred_head;
     clipboard_deferred_head = entry;
+}
+
+static void clipboard_cleanup_callback(void *userdata)
+{
+    clipboard_defer_free((char *)userdata);
+}
+
+static void clipboard_image_cleanup_callback(void *userdata)
+{
+    ClipboardImage *img = (ClipboardImage *)userdata;
+    if (!img)
+        return;
+    clipboard_defer_free((char *)img->data);
+    free(img);
 }
 
 static void clipboard_deferred_free_advance(void)
@@ -1691,9 +1726,8 @@ static char *sdl3_clipboard_get(PorttyBackend *self)
     return SDL_GetClipboardText();
 }
 
-static bool sdl3_clipboard_set(PorttyBackend *self, const char *text)
+static bool sdl3_clipboard_set_text(const char *text)
 {
-    (void)self;
     char *copy = strdup(text ? text : "");
     if (!copy)
         return false;
@@ -1701,6 +1735,37 @@ static bool sdl3_clipboard_set(PorttyBackend *self, const char *text)
     if (!SDL_SetClipboardData(clipboard_data_callback, clipboard_cleanup_callback,
                               copy, mime_types, 1)) {
         free(copy);
+        return false;
+    }
+    return true;
+}
+
+static bool sdl3_clipboard_set(PorttyBackend *self, const char *text)
+{
+    (void)self;
+    return sdl3_clipboard_set_text(text);
+}
+
+/* Take ownership of `data` and offer it as image/png; the cleanup
+ * callback frees it through the deferred list. Frees `data` on failure. */
+static bool sdl3_clipboard_set_image(uint8_t *data, size_t len)
+{
+    if (!data)
+        data = malloc(1);
+    ClipboardImage *img = malloc(sizeof(*img));
+    if (!data || !img) {
+        free(data);
+        free(img);
+        return false;
+    }
+    img->data = data;
+    img->len = len;
+    static const char *mime_types[] = { "image/png" };
+    if (!SDL_SetClipboardData(clipboard_image_data_callback,
+                              clipboard_image_cleanup_callback, img,
+                              mime_types, 1)) {
+        free(data);
+        free(img);
         return false;
     }
     return true;
@@ -2448,6 +2513,90 @@ static void sdl3_script_drop_text(void *user_data, const char *text)
     sdl3_input_side_effects(d, &d->rend, d->term, true);
 }
 
+/* Script clipboard test seam: put text or an image file on the system
+ * clipboard, clear it, and paste through the real paste action. */
+#define CLIPBOARD_IMAGE_MAX ((size_t)16 * 1024u * 1024u)
+
+static void sdl3_script_clipboard_set(void *user_data, const char *text)
+{
+    (void)user_data;
+    if (!sdl3_clipboard_set_text(text ? text : ""))
+        fprintf(stderr, "clipboard-set: SDL_SetClipboardData failed: %s\n",
+                SDL_GetError());
+}
+
+static void sdl3_script_clipboard_image(void *user_data, const char *path)
+{
+    (void)user_data;
+    if (!path || !path[0]) {
+        fprintf(stderr, "clipboard-image: requires a file path\n");
+        return;
+    }
+    FILE *f = fopen(path, "rb");
+    if (!f) {
+        fprintf(stderr, "clipboard-image: cannot read '%s'\n", path);
+        return;
+    }
+    uint8_t *data = NULL;
+    size_t len = 0;
+    size_t cap = 0;
+    uint8_t buf[65536];
+    size_t n;
+    int failed = 0;
+    while ((n = fread(buf, 1, sizeof(buf), f)) > 0) {
+        if (n > CLIPBOARD_IMAGE_MAX - len) {
+            fprintf(stderr, "clipboard-image: '%s' exceeds 16 MiB\n", path);
+            failed = 1;
+            break;
+        }
+        if (len + n > cap) {
+            size_t ncap = cap ? cap : 65536;
+            while (ncap < len + n)
+                ncap *= 2;
+            if (ncap > CLIPBOARD_IMAGE_MAX)
+                ncap = CLIPBOARD_IMAGE_MAX;
+            uint8_t *nd = realloc(data, ncap);
+            if (!nd) {
+                failed = 1;
+                break;
+            }
+            data = nd;
+            cap = ncap;
+        }
+        memcpy(data + len, buf, n);
+        len += n;
+    }
+    if (!failed && ferror(f)) {
+        fprintf(stderr, "clipboard-image: cannot read '%s'\n", path);
+        failed = 1;
+    }
+    fclose(f);
+    if (failed) {
+        free(data);
+        return;
+    }
+    if (!sdl3_clipboard_set_image(data, len))
+        fprintf(stderr, "clipboard-image: SDL_SetClipboardData failed: %s\n",
+                SDL_GetError());
+}
+
+static void sdl3_script_clipboard_clear(void *user_data)
+{
+    (void)user_data;
+    if (!SDL_ClearClipboardData())
+        vlog("clipboard-clear: SDL_ClearClipboardData failed: %s\n",
+             SDL_GetError());
+}
+
+static void sdl3_script_paste(void *user_data)
+{
+    Sdl3BackendData *d = (Sdl3BackendData *)user_data;
+    if (!d || !d->app)
+        return;
+    portty_app_paste_clipboard(d->app);
+    sdl3_input_side_effects(d, &d->rend, d->term, true);
+}
+
 static bool sdl3_script_dumpstate(void *user_data, const char *path)
 {
     Sdl3BackendData *d = (Sdl3BackendData *)user_data;
@@ -3174,6 +3323,14 @@ static int sdl3_run(PorttyBackend *self)
             .drop_ud = d,
             .drop_text_fn = sdl3_script_drop_text,
             .drop_text_ud = d,
+            .clipboard_set_fn = sdl3_script_clipboard_set,
+            .clipboard_set_ud = d,
+            .clipboard_image_fn = sdl3_script_clipboard_image,
+            .clipboard_image_ud = d,
+            .clipboard_clear_fn = sdl3_script_clipboard_clear,
+            .clipboard_clear_ud = d,
+            .paste_fn = sdl3_script_paste,
+            .paste_ud = d,
             .panel_fn = sdl3_script_panel,
             .panel_ud = self,
             .panel_hide_fn = sdl3_script_panel_hide,

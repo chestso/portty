@@ -14,7 +14,8 @@
  *   screendump, renderdump, dumpstate, record-start, record-stop,
  *   panel, panel_hide, mousemove, mousedown, mouseup, sdl-key, sdl-text,
  *   winsize, display-scale, assert-hover, assert-no-hover, diag,
- *   present-held, drop, drop-text
+ *   present-held, drop, drop-text, clipboard-set, clipboard-image,
+ *   clipboard-clear, paste
  */
 
 #ifndef PORTTY_SCRIPT_H
@@ -80,6 +81,18 @@ typedef struct
     void *drop_ud;
     void (*drop_text_fn)(void *ud, const char *text);
     void *drop_text_ud;
+
+    /* Clipboard test seam (NULL = unsupported): put text or an
+     * image/png file on the clipboard, clear it, and run the paste
+     * action exactly as the paste chord does. */
+    void (*clipboard_set_fn)(void *ud, const char *text);
+    void *clipboard_set_ud;
+    void (*clipboard_image_fn)(void *ud, const char *path);
+    void *clipboard_image_ud;
+    void (*clipboard_clear_fn)(void *ud);
+    void *clipboard_clear_ud;
+    void (*paste_fn)(void *ud);
+    void *paste_ud;
 
     /* Notification panels (NULL = unsupported). */
     void (*panel_fn)(void *ud, int id, int col, int row, int cols,

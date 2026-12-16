@@ -706,6 +706,11 @@ compositing. Two things to remember when writing one: `send` does not append a
 newline (use `sendln`), and `wait-for TEXT` also matches the echoed command
 line, so put the marker text together at the shell (`echo ZZLOA''DED`).
 
+The clipboard test seam (`clipboard-set`, `clipboard-image`,
+`clipboard-clear`, `paste`) drives the system clipboard and the real paste
+action headlessly, so a script can prove clipboard delivery without a
+display clipboard.
+
 **Tests** are small C programs under `tests/` with a custom assertion header
 (`test_helpers.h`) and stubs that isolate a unit from SDL and the terminal
 (`sdl_stubs.c`, `term_stubs.c`). They compile the sources they test directly
