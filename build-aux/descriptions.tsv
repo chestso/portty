@@ -140,4 +140,7 @@ tests/test_osc1337.c	iTerm2 inline image (OSC 1337) end-to-end tests through the
 tests/test_version.c	Generated version header contract tests
 src/shell_quote.c	Shell quoting of dropped file paths
 src/shell_quote.h	Shell quoting of dropped file paths interface
+src/clip_policy.c	Clipboard read consent policy: modes, one-time passwords, constant-time comparison
+src/clip_policy.h	Clipboard read consent policy interface
+tests/test_clip_policy.c	Clipboard read consent policy tests
 tests/test_shell_quote.c	Shell quoting of dropped file paths tests

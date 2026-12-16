@@ -80,6 +80,7 @@ PORTTY_COMMON_SRC = \
     png_writer.c png_reader.c qoi_writer.c \
     portty_conf.c diag.c dump.c pager.c timer.c path_compat.c os_compat.c display_info.c \
     shell_quote.c \
+    clip_policy.c clip_policy.h \
     term_colors.c term_colors.h \
     embedded_term.c embedded_term.h \
     portty_bug.c heap_harden.c \
@@ -150,6 +151,7 @@ EXTRA_DIST = native_input_wayland.c native_input_none.c \
     rend_common.h rend_sdl3_atlas.h rend_sdl3.h rend_sdl3_shader.h \
     rend_sdl3_upload.h \
     shell_quote.h \
+    clip_policy.h \
     term_cfr.h term.h term_colors.h timer.h \
     portty_panel.h
 
@@ -226,7 +228,7 @@ if HOST_WINDOWS
 # PKEY_AppUserModel_* keys that propkey.h only defines through INITGUID or this
 # library (backend_sdl3.c); both are how a taskbar pin learns to run porttyw.exe.
 portty_LDADD += -ladvapi32 -lshell32 -ldwmapi -lgdi32 -ldwrite -lwinpthread \
-    -lole32 -luuid
+    -lole32 -luuid -lbcrypt
 # Console subsystem, explicitly: `pkg-config --libs sdl3` expands to
 # `-lSDL3 -mwindows`, so leaving -mwindows off the link line is not enough —
 # the dependency puts it back through portty_LDADD. -mconsole wins wherever it

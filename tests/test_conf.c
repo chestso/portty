@@ -74,6 +74,7 @@ static void test_init_defaults(void)
     ASSERT_FALSE(conf.cursor_text_color.set);
     ASSERT_EQ(conf.cursor_shape, PORTTY_CURSOR_UNSET);
     ASSERT_EQ(conf.cursor_blink, -1);
+    ASSERT_EQ(conf.clipboard_read, PORTTY_CLIP_READ_PASTE);
 
     portty_conf_free(&conf);
 }
@@ -402,6 +403,43 @@ static void test_bell_modes(void)
     cleanup_tmp(path);
 }
 
+/* Clipboard reads: unset means `paste`; each value parses, and an invalid
+ * value is ignored. */
+static void test_clipboard_read_modes(void)
+{
+    PorttyConf conf;
+    portty_conf_init(&conf);
+    ASSERT_EQ(conf.clipboard_read, PORTTY_CLIP_READ_PASTE);
+    portty_conf_free(&conf);
+
+    const char *modes[] = { "off", "paste", "always" };
+    PorttyClipReadMode expected[] = { PORTTY_CLIP_READ_OFF,
+                                      PORTTY_CLIP_READ_PASTE,
+                                      PORTTY_CLIP_READ_ALWAYS };
+
+    for (int i = 0; i < 3; i++) {
+        char buf[128];
+        snprintf(buf, sizeof(buf), "clipboard_read = %s\n", modes[i]);
+        char *path = write_tmp_conf(buf);
+        ASSERT_NOT_NULL(path);
+
+        portty_conf_init(&conf);
+        ASSERT_TRUE(portty_conf_load_path(&conf, path));
+        ASSERT_EQ(conf.clipboard_read, expected[i]);
+        portty_conf_free(&conf);
+        cleanup_tmp(path);
+    }
+
+    /* An invalid value is ignored, not applied. */
+    char *path = write_tmp_conf("clipboard_read = sometimes\n");
+    ASSERT_NOT_NULL(path);
+    portty_conf_init(&conf);
+    ASSERT_TRUE(portty_conf_load_path(&conf, path));
+    ASSERT_EQ(conf.clipboard_read, PORTTY_CLIP_READ_PASTE);
+    portty_conf_free(&conf);
+    cleanup_tmp(path);
+}
+
 /* The four color keys land in their slots. */
 static void test_color_keys(void)
 {
@@ -598,6 +636,7 @@ int main(int argc, char *argv[])
     RUN_TEST(test_nonexistent_file);
     RUN_TEST(test_all_hinting_modes);
     RUN_TEST(test_bell_modes);
+    RUN_TEST(test_clipboard_read_modes);
     RUN_TEST(test_color_keys);
     RUN_TEST(test_color_forms);
     RUN_TEST(test_color_component_scaling);

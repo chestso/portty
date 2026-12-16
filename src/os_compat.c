@@ -22,18 +22,24 @@
 
 #ifdef _WIN32
 #include <windows.h>
+#include <bcrypt.h>
 #elif defined(__APPLE__)
 #include <mach-o/dyld.h>
+#include <stdlib.h>
 #include <unistd.h>
 #include <sys/types.h>
 #include <errno.h>
 #include <signal.h>
 #else
+#include <fcntl.h>
 #include <unistd.h>
 #include <sys/types.h>
 #include <sys/stat.h>
 #include <errno.h>
 #include <signal.h>
+#ifdef __linux__
+#include <sys/random.h>
+#endif
 #endif
 
 bool os_compat_get_exe_path(char *buf, size_t bufsize)
@@ -100,6 +106,61 @@ bool os_compat_open_url(const char *url, char *err, size_t errlen)
         _exit(1);
     }
     return true;
+#endif
+}
+
+int os_random_bytes(unsigned char *out, size_t n)
+{
+    if (!out && n > 0)
+        return -1;
+    if (n == 0)
+        return 0;
+#ifdef _WIN32
+    if (n > (size_t)ULONG_MAX)
+        return -1;
+    NTSTATUS st = BCryptGenRandom(NULL, out, (ULONG)n,
+                                  BCRYPT_USE_SYSTEM_PREFERRED_RNG);
+    return st == 0 ? 0 : -1;
+#elif defined(__APPLE__)
+    arc4random_buf(out, n);
+    return 0;
+#else
+    size_t got = 0;
+#ifdef __linux__
+    while (got < n) {
+        ssize_t r = getrandom(out + got, n - got, 0);
+        if (r < 0) {
+            if (errno == EINTR)
+                continue;
+            break; /* ENOSYS or other failure: fall back to /dev/urandom */
+        }
+        if (r == 0)
+            break;
+        got += (size_t)r;
+    }
+    if (got == n)
+        return 0;
+#endif
+    int fd = open("/dev/urandom", O_RDONLY);
+    if (fd < 0)
+        return -1;
+    got = 0;
+    while (got < n) {
+        ssize_t r = read(fd, out + got, n - got);
+        if (r < 0) {
+            if (errno == EINTR)
+                continue;
+            close(fd);
+            return -1;
+        }
+        if (r == 0) {
+            close(fd);
+            return -1;
+        }
+        got += (size_t)r;
+    }
+    close(fd);
+    return 0;
 #endif
 }
 

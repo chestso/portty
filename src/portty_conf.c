@@ -197,6 +197,7 @@ void portty_conf_init(PorttyConf *conf)
     conf->text_contrast = -1.0f;
     conf->dim_opacity = -1.0f;
     conf->bell = PORTTY_BELL_UNFOCUSED;
+    conf->clipboard_read = PORTTY_CLIP_READ_PASTE;
     conf->shell = NULL;
     conf->dump_dir = NULL;
     conf->source_path = NULL;
@@ -403,6 +404,17 @@ bool portty_conf_load_path(PorttyConf *conf, const char *path)
                         "unfocused, none)\n",
                         path, lineno, val);
             }
+        } else if (strcmp(key, "clipboard_read") == 0) {
+            bool ok = false;
+            PorttyClipReadMode m = portty_clip_read_mode_parse(val, &ok);
+            if (!ok) {
+                fprintf(stderr,
+                        "WARNING: %s:%d: invalid clipboard_read '%s' (use "
+                        "off, paste, always)\n",
+                        path, lineno, val);
+            } else {
+                conf->clipboard_read = m;
+            }
         } else if (strcmp(key, "foreground") == 0 || strcmp(key, "background") == 0 ||
                    strcmp(key, "cursor_color") == 0 || strcmp(key, "cursor_text_color") == 0) {
             uint32_t rgb = 0;
@@ -453,13 +465,14 @@ bool portty_conf_load_path(PorttyConf *conf, const char *path)
     vlog("Config: font=%s cols=%d rows=%d hinting=%d verbose=%d"
          " word_chars=%s scrollback=%d ambiguous_wide=%d shell=%s"
          " text_gamma=%.2f text_contrast=%.1f dim_opacity=%.2f borderless=%d"
-         " bell=%s\n",
+         " bell=%s clipboard_read=%s\n",
          conf->font ? conf->font : "(unset)", conf->cols, conf->rows, conf->hinting,
          conf->verbose, conf->word_chars ? conf->word_chars : "(unset)",
          conf->scrollback, conf->ambiguous_wide,
          conf->shell ? conf->shell : "(unset)",
          conf->text_gamma, conf->text_contrast, conf->dim_opacity, conf->borderless,
-         portty_bell_mode_name(conf->bell));
+         portty_bell_mode_name(conf->bell),
+         portty_clip_read_mode_name(conf->clipboard_read));
 
     char fg[16], bg[16], cur[16], cur_text[16];
     vlog("Config: fg=%s bg=%s cursor=%s cursor_blink=%d cursor_color=%s"

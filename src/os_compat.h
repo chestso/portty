@@ -54,4 +54,12 @@ bool os_compat_spawn_process(const char *exe_path, const char *cwd);
  */
 bool os_compat_open_url(const char *url, char *err, size_t errlen);
 
+/*
+ * Fill `out` with `n` cryptographically random bytes (the clipboard OTP
+ * is a credential; never rand() or SDL_rand).
+ *
+ * @return 0 on success, -1 on failure
+ */
+int os_random_bytes(unsigned char *out, size_t n);
+
 #endif /* OS_COMPAT_H */
