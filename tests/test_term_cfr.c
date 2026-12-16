@@ -928,6 +928,188 @@ static void clear_output(void)
     g_out[0] = '\0';
 }
 
+/* ── OSC 5522 clipboard read hooks ── */
+
+typedef struct
+{
+    bool allowed_result;
+    int allowed_calls;
+    bool last_list_only;
+    bool last_primary;
+    char last_password[64];
+    char last_name[64];
+    int mimes_calls;
+    int data_calls;
+    int release_calls;
+} ClipReadHost;
+
+static bool clip_host_allowed(bool list_only, const char *password,
+                              const char *name, bool primary, void *user)
+{
+    ClipReadHost *h = user;
+    h->allowed_calls++;
+    h->last_list_only = list_only;
+    h->last_primary = primary;
+    snprintf(h->last_password, sizeof(h->last_password), "%s",
+             password ? password : "");
+    snprintf(h->last_name, sizeof(h->last_name), "%s", name ? name : "");
+    return h->allowed_result;
+}
+
+static char *clip_host_mimes(bool primary, void *user)
+{
+    (void)primary;
+    ClipReadHost *h = user;
+    h->mimes_calls++;
+    return strdup("text/plain");
+}
+
+static void *clip_host_data(const char *mime, bool primary, size_t *len,
+                            void *user)
+{
+    (void)primary;
+    ClipReadHost *h = user;
+    h->data_calls++;
+    if (strcmp(mime, "text/plain") != 0)
+        return NULL;
+    char *copy = strdup("hi");
+    if (copy)
+        *len = 2;
+    return copy;
+}
+
+static void clip_host_release(void *p, void *user)
+{
+    ClipReadHost *h = user;
+    h->release_calls++;
+    free(p);
+}
+
+static void install_clip_read(TerminalBackend *t, ClipReadHost *h)
+{
+    TerminalClipboardReadOps ops = {
+        .allowed = clip_host_allowed,
+        .mimes = clip_host_mimes,
+        .data = clip_host_data,
+        .release = clip_host_release,
+        .user = h,
+    };
+    terminal_set_clipboard_read(t, &ops);
+}
+
+/* A list request through the wrapper reaches the installed hooks and
+ * emits OK, the base64 list plus a trailing newline, and DONE. */
+static void test_clipboard_list_request(void)
+{
+    TerminalBackend t = terminal_backend_cfr;
+    {
+        CfrConfig cfg = CFR_CONFIG_DEFAULTS;
+        cfg.cols = 20;
+        cfg.rows = 4;
+        cfg.cell_w_px = 10;
+        cfg.cell_h_px = 20;
+        ASSERT_TRUE(terminal_init(&t, &cfg) != NULL);
+    };
+    terminal_set_output_callback(&t, capture_output, NULL);
+    ClipReadHost h = { .allowed_result = true };
+    install_clip_read(&t, &h);
+    clear_output();
+
+    feed(&t, "\x1b]5522;type=read;Lg==\x1b\\");
+
+    ASSERT_EQ(h.allowed_calls, 1);
+    ASSERT_TRUE(h.last_list_only);
+    ASSERT_FALSE(h.last_primary);
+    ASSERT_STR_EQ(h.last_password, "");
+    ASSERT_STR_EQ(h.last_name, "");
+    ASSERT_STR_EQ(g_out,
+                  "\x1b]5522;type=read:status=OK\x1b\\"
+                  "\x1b]5522;type=read:status=DATA:mime=Lg==;"
+                  "dGV4dC9wbGFpbgo=\x1b\\"
+                  "\x1b]5522;type=read:status=DONE\x1b\\");
+    ASSERT_EQ(h.mimes_calls, 1);
+    ASSERT_EQ(h.release_calls, 1);
+    terminal_destroy(&t);
+}
+
+/* With CSI ? 5522 h fed, events are active and a paste event emits
+ * OK/DATA/DONE carrying the password; without the mode it emits nothing. */
+static void test_clipboard_paste_event(void)
+{
+    TerminalBackend t = terminal_backend_cfr;
+    {
+        CfrConfig cfg = CFR_CONFIG_DEFAULTS;
+        cfg.cols = 20;
+        cfg.rows = 4;
+        cfg.cell_w_px = 10;
+        cfg.cell_h_px = 20;
+        ASSERT_TRUE(terminal_init(&t, &cfg) != NULL);
+    };
+    terminal_set_output_callback(&t, capture_output, NULL);
+    ClipReadHost h = { .allowed_result = true };
+    install_clip_read(&t, &h);
+
+    ASSERT_FALSE(terminal_clipboard_events_active(&t));
+    clear_output();
+    ASSERT_FALSE(terminal_clipboard_paste_event(&t, false, "pw"));
+    ASSERT_STR_EQ(g_out, "");
+    ASSERT_EQ(h.mimes_calls, 0);
+
+    feed(&t, "\x1b[?5522h");
+    ASSERT_TRUE(terminal_clipboard_events_active(&t));
+    clear_output();
+    ASSERT_TRUE(terminal_clipboard_paste_event(&t, false, "pw"));
+    ASSERT_STR_EQ(g_out,
+                  "\x1b]5522;type=read:status=OK:pw=cHc=\x1b\\"
+                  "\x1b]5522;type=read:status=DATA:mime=Lg==:pw=cHc=;"
+                  "dGV4dC9wbGFpbgo=\x1b\\"
+                  "\x1b]5522;type=read:status=DONE:pw=cHc=\x1b\\");
+    ASSERT_EQ(h.mimes_calls, 1);
+    ASSERT_EQ(h.release_calls, 1);
+    terminal_destroy(&t);
+}
+
+/* Uninstalled (no hooks, or after a NULL install) DECRQM ?5522 answers 0
+ * and a read request is not answered. */
+static void test_clipboard_read_uninstalled(void)
+{
+    TerminalBackend t = terminal_backend_cfr;
+    {
+        CfrConfig cfg = CFR_CONFIG_DEFAULTS;
+        cfg.cols = 20;
+        cfg.rows = 4;
+        cfg.cell_w_px = 10;
+        cfg.cell_h_px = 20;
+        ASSERT_TRUE(terminal_init(&t, &cfg) != NULL);
+    };
+    terminal_set_output_callback(&t, capture_output, NULL);
+
+    clear_output();
+    feed(&t, "\x1b[?5522$p");
+    ASSERT_STR_EQ(g_out, "\x1b[?5522;0$y");
+    clear_output();
+    feed(&t, "\x1b]5522;type=read;Lg==\x1b\\");
+    ASSERT_STR_EQ(g_out, "");
+    ASSERT_FALSE(terminal_clipboard_events_active(&t));
+    ASSERT_FALSE(terminal_clipboard_paste_event(&t, false, "pw"));
+
+    ClipReadHost h = { .allowed_result = true };
+    install_clip_read(&t, &h);
+    clear_output();
+    feed(&t, "\x1b[?5522$p");
+    ASSERT_STR_EQ(g_out, "\x1b[?5522;2$y");
+
+    terminal_set_clipboard_read(&t, NULL);
+    clear_output();
+    feed(&t, "\x1b[?5522$p");
+    ASSERT_STR_EQ(g_out, "\x1b[?5522;0$y");
+    clear_output();
+    feed(&t, "\x1b]5522;type=read;Lg==\x1b\\");
+    ASSERT_STR_EQ(g_out, "");
+    ASSERT_EQ(h.allowed_calls, 0);
+    terminal_destroy(&t);
+}
+
 /* A program that pushes the kitty keyboard protocol and dies without
  * popping it leaves the flags set: every Ctrl+key is then sent as
  * CSI-u, which a shell cannot read. The input-state reset pops them. */
@@ -1421,6 +1603,9 @@ int main(int argc, char *argv[])
     RUN_TEST(test_row_width_and_text_capacity);
     RUN_TEST(test_push_count_tracks_output_only);
     RUN_TEST(test_double_click_word_limit);
+    RUN_TEST(test_clipboard_list_request);
+    RUN_TEST(test_clipboard_paste_event);
+    RUN_TEST(test_clipboard_read_uninstalled);
     TEST_SUMMARY();
     return test_fail_count == 0 ? 0 : 1;
 }

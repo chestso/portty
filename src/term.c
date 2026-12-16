@@ -512,6 +512,29 @@ void terminal_set_clipboard_set_callback(TerminalBackend *term, TerminalClipboar
     term->clipboard_set_data = user_data;
 }
 
+void terminal_set_clipboard_read(TerminalBackend *term,
+                                 const TerminalClipboardReadOps *ops)
+{
+    if (!term || !term->set_clipboard_read)
+        return;
+    term->set_clipboard_read(term, ops);
+}
+
+bool terminal_clipboard_events_active(TerminalBackend *term)
+{
+    if (!term || !term->clipboard_events_active)
+        return false;
+    return term->clipboard_events_active(term);
+}
+
+bool terminal_clipboard_paste_event(TerminalBackend *term, bool primary,
+                                    const char *password)
+{
+    if (!term || !term->clipboard_paste_event)
+        return false;
+    return term->clipboard_paste_event(term, primary, password);
+}
+
 void terminal_set_cwd_callback(TerminalBackend *term, TerminalCwdFn cb,
                                void *user_data)
 {

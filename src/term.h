@@ -39,6 +39,21 @@ typedef void (*TerminalClipboardSetFn)(const char *text, size_t len, void *user_
 // notification panel.
 typedef void (*TerminalBellFn)(void *user_data);
 
+// Clipboard read hooks (OSC 5522 read side). The application owns the
+// clipboard data and the consent policy; the terminal wrapper forwards
+// these to the engine's four clipboard callbacks. A NULL function pointer
+// is treated as "deny" / "no data" and "release" is only called on
+// pointers the hooks returned.
+typedef struct
+{
+    bool (*allowed)(bool list_only, const char *password, const char *name,
+                    bool primary, void *user);
+    char *(*mimes)(bool primary, void *user);
+    void *(*data)(const char *mime, bool primary, size_t *len, void *user);
+    void (*release)(void *p, void *user);
+    void *user;
+} TerminalClipboardReadOps;
+
 typedef struct
 {
     int row;
@@ -314,6 +329,15 @@ struct TerminalBackend
     // Registered Lottie animations (playing or not).
     int (*lottie_count)(TerminalBackend *term);
 
+    // Clipboard reads (OSC 5522 read side): install/uninstall the app's
+    // hooks, report whether the application enabled paste events, and
+    // send a clipboard paste event for the user's paste keypress.
+    void (*set_clipboard_read)(TerminalBackend *term,
+                               const TerminalClipboardReadOps *ops);
+    bool (*clipboard_events_active)(TerminalBackend *term);
+    bool (*clipboard_paste_event)(TerminalBackend *term, bool primary,
+                                  const char *password);
+
     // Query a coffer mode (CfrMode). Returns false if the backend or mode
     // is unavailable.
     bool (*get_mode)(TerminalBackend *term, CfrMode mode);
@@ -551,6 +575,19 @@ void terminal_set_selection_callback(TerminalBackend *term, TerminalSelectionCha
                                      void *user_data);
 void terminal_set_clipboard_set_callback(TerminalBackend *term, TerminalClipboardSetFn cb,
                                          void *user_data);
+
+/* Install (or, with NULL, uninstall) the OSC 5522 clipboard read hooks.
+ * The ops struct is copied. Without all four hooks coffer treats the
+ * feature as uninstalled: DECRQM ?5522 answers 0 and reads get no reply. */
+void terminal_set_clipboard_read(TerminalBackend *term,
+                                 const TerminalClipboardReadOps *ops);
+/* True while the application has enabled paste events (CSI ? 5522 h). */
+bool terminal_clipboard_events_active(TerminalBackend *term);
+/* Send a clipboard paste event for the clipboard (or primary selection).
+ * False when the mode is off, the read hooks are not installed, or there
+ * is no such clipboard: the caller then pastes the text as usual. */
+bool terminal_clipboard_paste_event(TerminalBackend *term, bool primary,
+                                    const char *password);
 void terminal_set_cwd_callback(TerminalBackend *term, TerminalCwdFn cb, void *user_data);
 void terminal_set_bell_callback(TerminalBackend *term, TerminalBellFn cb, void *user_data);
 

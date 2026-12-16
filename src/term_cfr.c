@@ -87,6 +87,10 @@ typedef struct
     /* Current terminal dimensions (rows), tracked for full-screen
      * damage detection in cb_damage. */
     int term_rows;
+
+    /* OSC 5522 clipboard read hooks installed by the application. */
+    TerminalClipboardReadOps clip_read;
+    bool clip_read_installed;
 } CfrBackendData;
 
 /* Fire the CWD callback with the given path. On Windows, convert
@@ -524,6 +528,69 @@ static void cb_log(CfrLogLevel level, const char *msg, void *user)
     vlog("coffer: %s", msg);
 }
 
+/* ── OSC 5522 clipboard read thunks ── */
+
+static bool cb_clip_allowed(const CfrClipboardRead *req, void *user)
+{
+    CfrBackendData *d = user;
+    if (!d || !d->clip_read.allowed)
+        return false;
+    return d->clip_read.allowed(req->list_only, req->password, req->name,
+                                req->primary, d->clip_read.user);
+}
+
+static char *cb_clip_mimes(bool primary, void *user)
+{
+    CfrBackendData *d = user;
+    if (!d || !d->clip_read.mimes)
+        return NULL;
+    return d->clip_read.mimes(primary, d->clip_read.user);
+}
+
+static void *cb_clip_data(const char *mime, bool primary, size_t *len,
+                          void *user)
+{
+    CfrBackendData *d = user;
+    if (!d || !d->clip_read.data)
+        return NULL;
+    return d->clip_read.data(mime, primary, len, d->clip_read.user);
+}
+
+static void cb_clip_free(void *p, void *user)
+{
+    CfrBackendData *d = user;
+    if (d && d->clip_read.release)
+        d->clip_read.release(p, d->clip_read.user);
+}
+
+/* One builder for the whole CfrCallbacks struct, used at init and when
+ * the clipboard read hooks are installed or removed. */
+static void cfr_install_callbacks(CfrBackendData *d)
+{
+    CfrCallbacks cb = {
+        .damage = cb_damage,
+        .image_damage = cb_image_damage,
+        .moverect = cb_moverect,
+        .movecursor = cb_movecursor,
+        .bell = cb_bell,
+        .set_title = cb_set_title,
+        .set_mode = cb_set_mode,
+        .set_color = cb_set_color,
+        .output = cb_output,
+        .sb_pushline = cb_sb_push,
+        .osc = cb_osc,
+        .log = cb_log,
+        .selection_changed = cb_selection_changed,
+    };
+    if (d->clip_read_installed) {
+        cb.clipboard_read_allowed = cb_clip_allowed;
+        cb.clipboard_mimes = cb_clip_mimes;
+        cb.clipboard_data = cb_clip_data;
+        cb.clipboard_free = cb_clip_free;
+    }
+    cfr_set_callbacks(d->vt, &cb, d);
+}
+
 /* ------------------------------------------------------------------ */
 /* Lifecycle                                                           */
 /* ------------------------------------------------------------------ */
@@ -555,26 +622,44 @@ static bool cfr_back_init(TerminalBackend *term, const CfrConfig *cfg)
     cfr_get_dimensions(d->vt, &rows, &cols);
     d->term_rows = rows;
 
-    CfrCallbacks cb = {
-        .damage = cb_damage,
-        .image_damage = cb_image_damage,
-        .moverect = cb_moverect,
-        .movecursor = cb_movecursor,
-        .bell = cb_bell,
-        .set_title = cb_set_title,
-        .set_mode = cb_set_mode,
-        .set_color = cb_set_color,
-        .output = cb_output,
-        .sb_pushline = cb_sb_push,
-        .osc = cb_osc,
-        .log = cb_log,
-        .selection_changed = cb_selection_changed,
-    };
-    cfr_set_callbacks(d->vt, &cb, d);
+    cfr_install_callbacks(d);
 
     d->term = term;
     term->backend_data = d;
     return true;
+}
+
+static void cfr_back_set_clipboard_read(TerminalBackend *term,
+                                        const TerminalClipboardReadOps *ops)
+{
+    CfrBackendData *d = term->backend_data;
+    if (!d)
+        return;
+    if (ops) {
+        d->clip_read = *ops;
+        d->clip_read_installed = true;
+    } else {
+        memset(&d->clip_read, 0, sizeof(d->clip_read));
+        d->clip_read_installed = false;
+    }
+    cfr_install_callbacks(d);
+}
+
+static bool cfr_back_clipboard_events_active(TerminalBackend *term)
+{
+    CfrBackendData *d = term->backend_data;
+    if (!d)
+        return false;
+    return cfr_get_mode(d->vt, CFR_MODE_CLIPBOARD_EVENTS);
+}
+
+static bool cfr_back_clipboard_paste_event(TerminalBackend *term, bool primary,
+                                           const char *password)
+{
+    CfrBackendData *d = term->backend_data;
+    if (!d)
+        return false;
+    return cfr_clipboard_paste_event(d->vt, primary, password);
 }
 
 static void cfr_back_destroy(TerminalBackend *term)
@@ -1313,6 +1398,9 @@ TerminalBackend terminal_backend_cfr = {
     .anim_present = cfr_back_anim_present,
     .anim_playing_count = cfr_back_anim_playing_count,
     .lottie_count = cfr_back_lottie_count,
+    .set_clipboard_read = cfr_back_set_clipboard_read,
+    .clipboard_events_active = cfr_back_clipboard_events_active,
+    .clipboard_paste_event = cfr_back_clipboard_paste_event,
     .get_mode = cfr_back_get_mode,
     .get_selection = cfr_back_get_selection,
 };

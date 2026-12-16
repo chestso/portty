@@ -79,3 +79,25 @@ const CfrImagePlacement *terminal_get_image_placements(TerminalBackend *term, in
         *count = 0;
     return NULL;
 }
+
+void terminal_set_clipboard_read(TerminalBackend *term,
+                                 const TerminalClipboardReadOps *ops)
+{
+    (void)term;
+    (void)ops;
+}
+
+bool terminal_clipboard_events_active(TerminalBackend *term)
+{
+    (void)term;
+    return false;
+}
+
+bool terminal_clipboard_paste_event(TerminalBackend *term, bool primary,
+                                    const char *password)
+{
+    (void)term;
+    (void)primary;
+    (void)password;
+    return false;
+}

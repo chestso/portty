@@ -203,8 +203,9 @@ dnl 0.21.0 splits image damage from grid damage (CfrCallbacks.image_damage);
 dnl 0.23.0 adds the printable-key and full-modifier key entry points;
 dnl 0.24.0 encodes all five kitty keyboard enhancements, including the
 dnl associated text and the tagged release the backend forwards;
-dnl 0.25.0 folds a shifted non-letter through the legacy ctrl table.
-PKG_CHECK_MODULES([COFFER], [coffer >= 0.25.0])
+dnl 0.25.0 folds a shifted non-letter through the legacy ctrl table;
+dnl 0.26.0 adds the OSC 5522 clipboard read callbacks, mode and paste event.
+PKG_CHECK_MODULES([COFFER], [coffer >= 0.26.0])
 
 dnl Lottie vector rasterization belongs to the host. coffer supplies the
 dnl JSON, frame and placement; portty rasterizes it with ThorVG's CPU canvas.
