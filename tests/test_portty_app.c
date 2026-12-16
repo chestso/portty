@@ -31,6 +31,74 @@ float portty_text_contrast = 0.0f;
 float portty_dim_opacity = 0.6f;
 bool portty_notification_transparent = false;
 
+/* PTY seam: the app links without pty.c/pty_w32.c; pty_write captures the
+ * bytes that reach the child's stdin (paste results), and the remaining
+ * PTY hooks answer as they do for an unavailable PTY. */
+static char g_pty_write_buf[2048];
+static size_t g_pty_write_len;
+
+static void clear_pty_write(void)
+{
+    g_pty_write_len = 0;
+    g_pty_write_buf[0] = '\0';
+}
+
+ssize_t pty_write(PtyContext *ctx, const char *data, size_t len)
+{
+    (void)ctx;
+    if (g_pty_write_len + len >= sizeof(g_pty_write_buf))
+        len = sizeof(g_pty_write_buf) - g_pty_write_len - 1;
+    memcpy(g_pty_write_buf + g_pty_write_len, data, len);
+    g_pty_write_len += len;
+    g_pty_write_buf[g_pty_write_len] = '\0';
+    return (ssize_t)len;
+}
+
+bool pty_reset_termios(PtyContext *ctx)
+{
+    (void)ctx;
+    return false;
+}
+
+int pty_get_fg_pgrp(PtyContext *ctx)
+{
+    (void)ctx;
+    return -1;
+}
+
+bool pty_pgrp_alive(int pgrp)
+{
+    (void)pgrp;
+    return false;
+}
+
+int pty_resize(PtyContext *ctx, int rows, int cols, int width_px, int height_px)
+{
+    (void)ctx;
+    (void)rows;
+    (void)cols;
+    (void)width_px;
+    (void)height_px;
+    return -1;
+}
+
+#ifdef _WIN32
+bool pty_conpty_dcs_passthrough(void)
+{
+    return false;
+}
+
+const char *pty_conpty_host_name(void)
+{
+    return NULL;
+}
+
+const char *pty_conpty_version(void)
+{
+    return NULL;
+}
+#endif
+
 // Stub implementations for the backend functions called by the extracted
 // callbacks. Avoids linking platform.c/pty.c and their heavy dependencies.
 typedef struct
@@ -103,6 +171,18 @@ static bool backend_clipboard_set(PorttyBackend *self, const char *text)
     strncpy(g_state.clipboard_text, text, sizeof(g_state.clipboard_text) - 1);
     g_state.clipboard_text[sizeof(g_state.clipboard_text) - 1] = '\0';
     return true;
+}
+
+static char *backend_clipboard_get(PorttyBackend *self)
+{
+    (void)self;
+    return strdup(g_state.clipboard_text);
+}
+
+static void backend_clipboard_free(PorttyBackend *self, char *text)
+{
+    (void)self;
+    free(text);
 }
 
 static char *backend_clipboard_mimes(PorttyBackend *self, bool primary)
@@ -300,7 +380,9 @@ static void reset_state(void)
     g_stub_backend = (PorttyBackend){
         .pause_pty = backend_pause_pty,
         .resume_pty = backend_resume_pty,
+        .clipboard_get = backend_clipboard_get,
         .clipboard_set = backend_clipboard_set,
+        .clipboard_free = backend_clipboard_free,
         .clipboard_mimes = backend_clipboard_mimes,
         .clipboard_data = backend_clipboard_data,
         .clipboard_release = backend_clipboard_release,
@@ -752,6 +834,184 @@ static void test_clipboard_read_off_policy(void)
     ASSERT_STR_EQ(g_emit_buf, "");
     ASSERT_EQ(g_state.clipboard_mimes_calls, 0);
     ASSERT_EQ(g_state.clipboard_data_calls, 0);
+
+    terminal_destroy(term);
+    free(term);
+}
+
+static void test_paste_event_when_mode_on(void)
+{
+    reset_state();
+    clear_emit();
+    clear_pty_write();
+    snprintf(g_state.clipboard_text, sizeof(g_state.clipboard_text), "%s",
+             "hello");
+    snprintf(g_state.clipboard_mimes_list,
+             sizeof(g_state.clipboard_mimes_list), "%s",
+             "text/plain;charset=utf-8");
+    snprintf(g_state.clipboard_data_buf,
+             sizeof(g_state.clipboard_data_buf), "%s", "hello");
+    PorttyConf conf = { 0 };
+    conf.clipboard_read = PORTTY_CLIP_READ_PASTE;
+    TerminalBackend *term = create_emit_term();
+    static int fake_pty_storage;
+    PorttyApp app = {
+        .term = term,
+        .backend = &g_stub_backend,
+        .conf = &conf,
+        .pty = (PtyContext *)&fake_pty_storage,
+    };
+    portty_app_install_clipboard_read(&app);
+    feed_str(term, "\x1b[?5522h");
+    ASSERT_TRUE(terminal_clipboard_events_active(term));
+
+    /* A selection pause is released by the paste action itself. */
+    terminal_selection_start(term, 0, 0, TERM_SELECT_CHAR);
+    terminal_selection_update(term, 0, 2);
+    ASSERT_TRUE(terminal_selection_active(term));
+    app.selection_paused = true;
+    g_state.resume_called = false;
+
+    clear_emit();
+    clear_pty_write();
+    portty_app_paste_clipboard(&app);
+
+    /* The paste event went to the terminal, no text reached the PTY. */
+    ASSERT_EQ(g_pty_write_len, (size_t)0);
+    ASSERT_TRUE(strstr(g_emit_buf, "type=read:status=OK:pw=") != NULL);
+    ASSERT_TRUE(strstr(g_emit_buf, ":status=DATA:mime=Lg==:pw=") != NULL);
+    ASSERT_TRUE(strstr(g_emit_buf, ":status=DONE:pw=") != NULL);
+    ASSERT_TRUE(app.clip_policy.otp[0] != '\0');
+    ASSERT_TRUE(g_state.resume_called);
+
+    terminal_destroy(term);
+    free(term);
+}
+
+static void test_paste_text_when_mode_off(void)
+{
+    reset_state();
+    clear_emit();
+    clear_pty_write();
+    snprintf(g_state.clipboard_text, sizeof(g_state.clipboard_text), "%s",
+             "hello");
+    snprintf(g_state.clipboard_mimes_list,
+             sizeof(g_state.clipboard_mimes_list), "%s",
+             "text/plain;charset=utf-8");
+    PorttyConf conf = { 0 };
+    conf.clipboard_read = PORTTY_CLIP_READ_PASTE;
+    TerminalBackend *term = create_emit_term();
+    static int fake_pty_storage;
+    PorttyApp app = {
+        .term = term,
+        .backend = &g_stub_backend,
+        .conf = &conf,
+        .pty = (PtyContext *)&fake_pty_storage,
+    };
+    portty_app_install_clipboard_read(&app);
+    ASSERT_FALSE(terminal_clipboard_events_active(term));
+
+    clear_emit();
+    clear_pty_write();
+    portty_app_paste_clipboard(&app);
+
+    ASSERT_STR_EQ(g_pty_write_buf, "hello");
+    ASSERT_STR_EQ(g_emit_buf, "");
+    ASSERT_EQ(app.clip_policy.otp[0], '\0');
+
+    terminal_destroy(term);
+    free(term);
+}
+
+/* With the `off` policy the paste action never takes the event branch,
+ * even if the terminal mode is somehow on: the text path runs. */
+static void test_paste_text_when_policy_off_and_mode_on(void)
+{
+    reset_state();
+    clear_emit();
+    clear_pty_write();
+    snprintf(g_state.clipboard_text, sizeof(g_state.clipboard_text), "%s",
+             "hello");
+    snprintf(g_state.clipboard_mimes_list,
+             sizeof(g_state.clipboard_mimes_list), "%s",
+             "text/plain;charset=utf-8");
+    PorttyConf conf = { 0 };
+    conf.clipboard_read = PORTTY_CLIP_READ_PASTE;
+    TerminalBackend *term = create_emit_term();
+    static int fake_pty_storage;
+    PorttyApp app = {
+        .term = term,
+        .backend = &g_stub_backend,
+        .conf = &conf,
+        .pty = (PtyContext *)&fake_pty_storage,
+    };
+    portty_app_install_clipboard_read(&app);
+    feed_str(term, "\x1b[?5522h");
+    ASSERT_TRUE(terminal_clipboard_events_active(term));
+    app.clip_policy.mode = PORTTY_CLIP_READ_OFF;
+
+    clear_emit();
+    clear_pty_write();
+    portty_app_paste_clipboard(&app);
+
+    ASSERT_STR_EQ(g_pty_write_buf, "hello");
+    ASSERT_STR_EQ(g_emit_buf, "");
+
+    terminal_destroy(term);
+    free(term);
+}
+
+/* A failed paste event (no clipboard to list) revokes the OTP and falls
+ * back to the text path. */
+static void test_paste_event_failure_falls_back(void)
+{
+    reset_state();
+    clear_emit();
+    clear_pty_write();
+    snprintf(g_state.clipboard_text, sizeof(g_state.clipboard_text), "%s",
+             "hello");
+    snprintf(g_state.clipboard_mimes_list,
+             sizeof(g_state.clipboard_mimes_list), "%s", "");
+    PorttyConf conf = { 0 };
+    conf.clipboard_read = PORTTY_CLIP_READ_PASTE;
+    TerminalBackend *term = create_emit_term();
+    static int fake_pty_storage;
+    PorttyApp app = {
+        .term = term,
+        .backend = &g_stub_backend,
+        .conf = &conf,
+        .pty = (PtyContext *)&fake_pty_storage,
+    };
+    portty_app_install_clipboard_read(&app);
+    feed_str(term, "\x1b[?5522h");
+    ASSERT_TRUE(terminal_clipboard_events_active(term));
+
+    const char *pre = portty_clip_policy_issue(&app.clip_policy);
+    ASSERT_NOT_NULL(pre);
+    char pre_otp[33];
+    memcpy(pre_otp, pre, sizeof(pre_otp));
+
+    clear_emit();
+    clear_pty_write();
+    portty_app_paste_clipboard(&app);
+
+    ASSERT_STR_EQ(g_pty_write_buf, "hello");
+    ASSERT_EQ(app.clip_policy.otp[0], '\0');
+    ASSERT_EQ(g_state.clipboard_data_calls, 0);
+
+    /* A follow-up data request with the earlier password is denied. */
+    char *pw_b64 = base64_encode((const uint8_t *)pre_otp, strlen(pre_otp));
+    ASSERT_NOT_NULL(pw_b64);
+    char request[256];
+    snprintf(request, sizeof(request),
+             "\x1b]5522;type=read:pw=%s:name=UGFzdGUgZXZlbnQ=;"
+             "dGV4dC9wbGFpbjtjaGFyc2V0PXV0Zi04\x1b\\",
+             pw_b64);
+    clear_emit();
+    feed_str(term, request);
+    ASSERT_TRUE(strstr(g_emit_buf, "type=read:status=EPERM") != NULL);
+    ASSERT_EQ(g_state.clipboard_data_calls, 0);
+    free(pw_b64);
 
     terminal_destroy(term);
     free(term);
@@ -1702,6 +1962,10 @@ int main(int argc, char *argv[])
     RUN_TEST(test_clipboard_read_paste_policy);
     RUN_TEST(test_clipboard_read_off_policy);
     RUN_TEST(test_clipboard_read_always_policy);
+    RUN_TEST(test_paste_event_when_mode_on);
+    RUN_TEST(test_paste_text_when_mode_off);
+    RUN_TEST(test_paste_text_when_policy_off_and_mode_on);
+    RUN_TEST(test_paste_event_failure_falls_back);
     RUN_TEST(test_cwd_change_forwards_dir);
     RUN_TEST(test_bell_notifies_panel);
     RUN_TEST(test_bell_body_carries_window_title);

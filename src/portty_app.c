@@ -170,6 +170,16 @@ void portty_app_paste_clipboard(PorttyApp *app)
 {
     if (!app || !app->backend || pager_active(app->pager))
         return;
+    if (app->clip_policy.mode != PORTTY_CLIP_READ_OFF &&
+        terminal_clipboard_events_active(app->term)) {
+        const char *otp = portty_clip_policy_issue(&app->clip_policy);
+        if (otp && terminal_clipboard_paste_event(app->term, false, otp)) {
+            if (terminal_selection_active(app->term))
+                app_release_selection_pause(app);
+            return;
+        }
+        portty_clip_policy_revoke(&app->clip_policy);
+    }
     char *clipboard = app->backend->clipboard_get(app->backend);
     if (clipboard && clipboard[0] != '\0') {
         size_t plen = 0;
