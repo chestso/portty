@@ -51,22 +51,22 @@ but post events to the main thread.
 
 ## Source map
 
-| Area               | Files                                                                             |
-| ------------------ | --------------------------------------------------------------------------------- |
-| Entry, config      | `main.c`, `portty_conf.c`                                                         |
-| Application policy | `portty_app.c` (keys, mouse, selection, clipboard, panels, diagnostics, reset)    |
-| Platform + loop    | `backend_sdl3.c` (window, event loop, timers glue, pacing, debug-script hooks)    |
-| Timers             | `timer.c` (pure slot table, no SDL)                                               |
-| Animation pacing   | `frame_pacer.c` (pure, no SDL), `portty_pace_trace.c`                             |
-| Terminal bridge    | `term.c`, `term_cfr.c` (the `TerminalBackend` interface and its coffer binding)   |
-| Embedded terminals | `embedded_term.c` (a PTY-less coffer terminal: pager overlay, panel content)      |
-| Rendering          | `rend_sdl3.c`, `rend_sdl3_atlas.c`, `rend_common.c`, `rend_boxdraw.c`, `shaders/` |
-| Lottie raster      | `lottie_raster.c` (ThorVG SW scenes and current-frame buffers, no SDL)            |
-| Fonts              | `font.c`, `font_ft.c`, `colr.c`, `font_resolve*.c`                                |
-| PTY                | `pty.c` (POSIX), `pty_w32.c` (ConPTY)                                             |
-| Debug scripts      | `portty_script.c` (UI extension commands; the engine lives in coffer)             |
-| Diagnostics        | `diag.c`, `dump.c`, `pager.c`                                                     |
-| Panels             | `portty_panel.c` (geometry and state; drawn by the renderer)                      |
+| Area               | Files                                                                                           |
+| ------------------ | ----------------------------------------------------------------------------------------------- |
+| Entry, config      | `main.c`, `portty_conf.c`                                                                       |
+| Application policy | `portty_app.c` (keys, mouse, selection, clipboard, panels, diagnostics, reset), `clip_policy.c` |
+| Platform + loop    | `backend_sdl3.c` (window, event loop, timers glue, pacing, debug-script hooks)                  |
+| Timers             | `timer.c` (pure slot table, no SDL)                                                             |
+| Animation pacing   | `frame_pacer.c` (pure, no SDL), `portty_pace_trace.c`                                           |
+| Terminal bridge    | `term.c`, `term_cfr.c` (the `TerminalBackend` interface and its coffer binding)                 |
+| Embedded terminals | `embedded_term.c` (a PTY-less coffer terminal: pager overlay, panel content)                    |
+| Rendering          | `rend_sdl3.c`, `rend_sdl3_atlas.c`, `rend_common.c`, `rend_boxdraw.c`, `shaders/`               |
+| Lottie raster      | `lottie_raster.c` (ThorVG SW scenes and current-frame buffers, no SDL)                          |
+| Fonts              | `font.c`, `font_ft.c`, `colr.c`, `font_resolve*.c`                                              |
+| PTY                | `pty.c` (POSIX), `pty_w32.c` (ConPTY)                                                           |
+| Debug scripts      | `portty_script.c` (UI extension commands; the engine lives in coffer)                           |
+| Diagnostics        | `diag.c`, `dump.c`, `pager.c`                                                                   |
+| Panels             | `portty_panel.c` (geometry and state; drawn by the renderer)                                    |
 
 ## Backends
 
@@ -644,6 +644,17 @@ in portty.
   value, a canary, poison-on-free and a backtrace ring. It is on in debug and
   sanitizer builds; a canary mismatch calls `PORTTY_BUG_ABORT`, which dumps the
   heap statistics and registered state and aborts.
+
+## Clipboard reads
+
+coffer implements the OSC 5522 read-side wire protocol (capability probe, mode, request parsing, chunked replies, paste events); portty owns the data and the consent policy. The path:
+
+- `term_cfr.c` installs coffer's four clipboard callbacks (`clipboard_read_allowed`, `clipboard_mimes`, `clipboard_data`, `clipboard_free`) only when the app sets `TerminalClipboardReadOps` through `terminal_set_clipboard_read()`; one callback builder keeps the rest of `CfrCallbacks` intact, and `NULL` ops uninstall the feature. Four thunks forward to the ops: `allowed` to the policy, `mimes`/`data`/`release` to the backend.
+- `portty_app.c` owns the `PorttyClipPolicy` (`clip_policy.c`), initialized from `clipboard_read` with `os_monotonic_ms()` and `os_random_bytes()`. `paste` allows type lists always and data only with the current unexpired one-time password (constant-time compare, single use); `always` allows everything; `off` never installs the ops. `portty_app_install_clipboard_read()` runs from `main.c` for the primary terminal only; the pager/panel embedded terminals never install it, so only the primary terminal answers reads.
+- `PorttyBackend` supplies the data: SDL3's clipboard MIME list (printable ASCII types, deduplicated) and data, primary selection as text, a 16 MiB per-type cap in `clipboard_data` (refused types are simply skipped), and `clipboard_release` for both. `portty_app_paste_clipboard()` is the consent point: with the policy not `off` and paste events active, it issues the password, calls `terminal_clipboard_paste_event()`, releases a selection pause like the text path, and falls back to the normal text paste with the password revoked if the event cannot be delivered.
+- **Main-thread rule.** PTY output reaches `terminal_process_input()` on the main thread, and coffer's callbacks run synchronously inside that parse. SDL's clipboard calls require the main thread, so the whole path stays there; nothing here is called from the PTY reader thread.
+- **Output-write caveat.** coffer sends replies through the `output` callback (`portty_app_term_output_to_pty` → `pty_write`, a blocking loop). Replies are chunked at 4096 raw bytes, but a large transfer is still megabytes written from inside a parse call; if the child blocked writing its own output while portty blocked writing the reply, neither would progress. `test-clipboard-read.sh` stresses an 8 MiB transfer in both directions to catch that; if it ever hangs, the fix is a bounded output queue drained by the event loop rather than writing synchronously from the parse.
+- OSC 52 read queries are still refused in `term_cfr.c`'s `cb_osc`; only OSC 5522 reads are answered, and only per `clipboard_read`.
 
 ## Cell widths
 
