@@ -104,6 +104,19 @@ void portty_app_cwd_change(const char *dir, void *user_data);
 // BEL from the child: shown as a notification panel.
 void portty_app_bell(void *user_data);
 
+// Host copy/paste shortcut classification. Ctrl+Shift+C and Ctrl+Shift+V
+// work everywhere; when `macos` is true, Cmd+C and Cmd+V (Super without
+// Ctrl or Alt) match as well. `codepoint` is the unshifted key code and
+// `shifted` its shifted form.
+typedef enum
+{
+    PORTTY_HOST_SHORTCUT_NONE = 0,
+    PORTTY_HOST_SHORTCUT_COPY,
+    PORTTY_HOST_SHORTCUT_PASTE,
+} PorttyHostShortcut;
+PorttyHostShortcut portty_host_shortcut(uint32_t codepoint, uint32_t shifted,
+                                        int mod, bool macos);
+
 // Input handlers called by backends.
 KeyboardResult portty_app_handle_key(PorttyApp *app, int term_key,
                                      int mod, uint32_t codepoint);

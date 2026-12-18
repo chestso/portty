@@ -31,6 +31,14 @@
 #include <string.h>
 #include <time.h>
 
+#ifndef PORTTY_HOST_SHORTCUT_MACOS
+#ifdef __APPLE__
+#define PORTTY_HOST_SHORTCUT_MACOS 1
+#else
+#define PORTTY_HOST_SHORTCUT_MACOS 0
+#endif
+#endif
+
 // Content scale calculation (unified for all backends)
 float portty_compute_content_scale(float system_scale, float user_scale)
 {
@@ -892,6 +900,34 @@ static bool shortcut_codepoint(uint32_t codepoint, uint32_t shifted,
     return codepoint == letter || shifted == letter;
 }
 
+static bool shortcut_letter(uint32_t codepoint, uint32_t shifted,
+                            uint32_t lower)
+{
+    uint32_t upper = lower - 'a' + 'A';
+    return codepoint == lower || codepoint == upper || shifted == lower ||
+           shifted == upper;
+}
+
+PorttyHostShortcut portty_host_shortcut(uint32_t codepoint, uint32_t shifted,
+                                        int mod, bool macos)
+{
+    if ((mod & TERM_MOD_CTRL) && (mod & TERM_MOD_SHIFT)) {
+        if (shortcut_codepoint(codepoint, shifted, 'C'))
+            return PORTTY_HOST_SHORTCUT_COPY;
+        if (shortcut_codepoint(codepoint, shifted, 'V'))
+            return PORTTY_HOST_SHORTCUT_PASTE;
+        return PORTTY_HOST_SHORTCUT_NONE;
+    }
+    if (macos && (mod & TERM_MOD_SUPER) &&
+        !(mod & (TERM_MOD_CTRL | TERM_MOD_ALT))) {
+        if (shortcut_letter(codepoint, shifted, 'c'))
+            return PORTTY_HOST_SHORTCUT_COPY;
+        if (shortcut_letter(codepoint, shifted, 'v'))
+            return PORTTY_HOST_SHORTCUT_PASTE;
+    }
+    return PORTTY_HOST_SHORTCUT_NONE;
+}
+
 /* Ctrl+Shift+Up/Down and Ctrl+Shift+PageUp/Down scroll the host's
  * scrollback on the normal screen; the child never sees them. Returns
  * false when the chord is not a scroll chord, so the caller falls through
@@ -971,10 +1007,13 @@ KeyboardResult portty_app_handle_key_event(PorttyApp *app, int term_key,
         return result;
     }
 
-    // Ctrl+Shift+C → copy
-    if (term_key == TERM_KEY_NONE &&
-        shortcut_codepoint(codepoint, shifted, 'C') &&
-        (mod & TERM_MOD_CTRL) && (mod & TERM_MOD_SHIFT)) {
+    // Ctrl+Shift+C (or Cmd+C on macOS) → copy
+    PorttyHostShortcut host_shortcut =
+        term_key == TERM_KEY_NONE
+            ? portty_host_shortcut(codepoint, shifted, mod,
+                                   PORTTY_HOST_SHORTCUT_MACOS)
+            : PORTTY_HOST_SHORTCUT_NONE;
+    if (host_shortcut == PORTTY_HOST_SHORTCUT_COPY) {
         if (terminal_selection_active(app->term)) {
             char *text = terminal_selection_get_text(app->term);
             if (text) {
@@ -995,10 +1034,8 @@ KeyboardResult portty_app_handle_key_event(PorttyApp *app, int term_key,
     if (terminal_selection_active(app->term))
         app_release_selection_pause(app);
 
-    // Ctrl+Shift+V → paste
-    if (term_key == TERM_KEY_NONE &&
-        shortcut_codepoint(codepoint, shifted, 'V') &&
-        (mod & TERM_MOD_CTRL) && (mod & TERM_MOD_SHIFT)) {
+    // Ctrl+Shift+V (or Cmd+V on macOS) → paste
+    if (host_shortcut == PORTTY_HOST_SHORTCUT_PASTE) {
         portty_app_paste_clipboard(app);
         result.handled = true;
         return result;

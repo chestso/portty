@@ -336,4 +336,31 @@ if grep -q '\^\[\[97;;97ua' "$tmp/ime-out.txt"; then
 	fail "the text paired with a reported key duplicated it"
 fi
 
+# On macOS Command is the host shortcut modifier: Cmd+V reaches the
+# paste action instead of the child as text.
+if [ "$(uname -s 2>/dev/null)" = Darwin ]; then
+	cat >"$tmp/cmd.sh" <<EOF
+resize 80 24
+wait 0.3
+sendln stty -icanon -echo min 1 time 0; cat -v
+wait 0.4
+clipboard-set CMDV-MARK
+sdl-key down v super
+sdl-key up v super
+wait 0.4
+send \\x03
+wait 0.2
+render visible
+quit
+EOF
+
+	SDL_VIDEODRIVER=dummy "$bin" -S "$tmp/cmd.sh" >"$tmp/cmd-out.txt" 2>"$tmp/cmd-err.txt" || {
+		cat "$tmp/cmd-err.txt" >&2
+		cat "$tmp/cmd-out.txt" >&2
+		fail "the Cmd+V run failed"
+	}
+	grep -q 'CMDV-MARK' "$tmp/cmd-out.txt" ||
+		fail "Cmd+V did not paste into the child"
+fi
+
 echo "PASS"

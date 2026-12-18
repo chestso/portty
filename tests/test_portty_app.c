@@ -2005,6 +2005,92 @@ static void test_host_shortcuts_match_the_shifted_form(void)
     destroy_key_mock_term(term);
 }
 
+/* Host copy/paste classification: Ctrl+Shift works everywhere, Cmd+C/V
+ * (Super without Ctrl or Alt) only when macOS is the host. */
+static void test_host_shortcut_classification(void)
+{
+    ASSERT_EQ(portty_host_shortcut('c', 'C', TERM_MOD_CTRL | TERM_MOD_SHIFT,
+                                   false),
+              PORTTY_HOST_SHORTCUT_COPY);
+    ASSERT_EQ(portty_host_shortcut('v', 'V', TERM_MOD_CTRL | TERM_MOD_SHIFT,
+                                   true),
+              PORTTY_HOST_SHORTCUT_PASTE);
+
+    ASSERT_EQ(portty_host_shortcut('c', 'C', TERM_MOD_SUPER, false),
+              PORTTY_HOST_SHORTCUT_NONE);
+    ASSERT_EQ(portty_host_shortcut('v', 'V', TERM_MOD_SUPER, false),
+              PORTTY_HOST_SHORTCUT_NONE);
+
+    ASSERT_EQ(portty_host_shortcut('c', 'C', TERM_MOD_SUPER, true),
+              PORTTY_HOST_SHORTCUT_COPY);
+    ASSERT_EQ(portty_host_shortcut('v', 'V', TERM_MOD_SUPER, true),
+              PORTTY_HOST_SHORTCUT_PASTE);
+    ASSERT_EQ(portty_host_shortcut('C', 0, TERM_MOD_SUPER, true),
+              PORTTY_HOST_SHORTCUT_COPY);
+    ASSERT_EQ(portty_host_shortcut('c', 'C',
+                                   TERM_MOD_SUPER | TERM_MOD_SHIFT, true),
+              PORTTY_HOST_SHORTCUT_COPY);
+    ASSERT_EQ(portty_host_shortcut('v', 'V',
+                                   TERM_MOD_SUPER | TERM_MOD_SHIFT, true),
+              PORTTY_HOST_SHORTCUT_PASTE);
+
+    ASSERT_EQ(portty_host_shortcut('c', 'C',
+                                   TERM_MOD_SUPER | TERM_MOD_CTRL, true),
+              PORTTY_HOST_SHORTCUT_NONE);
+    ASSERT_EQ(portty_host_shortcut('c', 'C',
+                                   TERM_MOD_SUPER | TERM_MOD_ALT, true),
+              PORTTY_HOST_SHORTCUT_NONE);
+    ASSERT_EQ(portty_host_shortcut('x', 'X', TERM_MOD_SUPER, true),
+              PORTTY_HOST_SHORTCUT_NONE);
+    ASSERT_EQ(portty_host_shortcut('c', 'C', TERM_MOD_NONE, true),
+              PORTTY_HOST_SHORTCUT_NONE);
+
+    /* Ctrl+Shift keeps its previous matching (extra Alt/Super do not
+     * remove it). */
+    ASSERT_EQ(portty_host_shortcut(
+                  'c', 'C', TERM_MOD_CTRL | TERM_MOD_SHIFT | TERM_MOD_ALT,
+                  false),
+              PORTTY_HOST_SHORTCUT_COPY);
+}
+
+/* On macOS Cmd+C copies the selection and Cmd+V pastes the clipboard, the
+ * same actions as Ctrl+Shift+C/V. The unit target builds the app with
+ * PORTTY_HOST_SHORTCUT_MACOS=1 so the bindings are also exercised on
+ * every host (the SDL3 backend resolves Cmd+C/V only on macOS). */
+static void test_cmd_copy_and_paste_shortcuts(void)
+{
+    reset_state();
+    clear_emit();
+    clear_pty_write();
+    TerminalBackend *term = create_emit_term();
+    static int fake_pty_storage;
+    PorttyApp app = {
+        .term = term,
+        .backend = &g_stub_backend,
+        .pty = (PtyContext *)&fake_pty_storage,
+    };
+    terminal_process_input(term, "copy me\r\n", 9);
+    terminal_selection_start(term, 0, 0, TERM_SELECT_WORD);
+    ASSERT_TRUE(terminal_selection_active(term));
+
+    KeyboardResult r = portty_app_handle_key_event(
+        &app, TERM_KEY_NONE, TERM_MOD_SUPER, 'c', 'C', CFR_KEY_PRESS);
+    ASSERT_TRUE(r.handled);
+    ASSERT_STR_EQ(g_state.clipboard_text, "copy");
+    ASSERT_FALSE(terminal_selection_active(term));
+
+    snprintf(g_state.clipboard_text, sizeof(g_state.clipboard_text), "%s",
+             "hello");
+    clear_pty_write();
+    r = portty_app_handle_key_event(&app, TERM_KEY_NONE, TERM_MOD_SUPER, 'v',
+                                    'V', CFR_KEY_PRESS);
+    ASSERT_TRUE(r.handled);
+    ASSERT_STR_EQ(g_pty_write_buf, "hello");
+
+    terminal_destroy(term);
+    free(term);
+}
+
 /* A held scrollback chord keeps scrolling: the repeat is the host's, and
  * the release neither scrolls nor fires any other host action. */
 static void test_scroll_chord_repeat_keeps_scrolling(void)
@@ -2258,6 +2344,8 @@ int main(int argc, char *argv[])
     RUN_TEST(test_repeat_without_the_flag_is_a_press);
     RUN_TEST(test_shifted_key_keeps_the_unshifted_code);
     RUN_TEST(test_host_shortcuts_match_the_shifted_form);
+    RUN_TEST(test_host_shortcut_classification);
+    RUN_TEST(test_cmd_copy_and_paste_shortcuts);
     RUN_TEST(test_scroll_chord_repeat_keeps_scrolling);
     RUN_TEST(test_report_all_forwards_text_keys);
     RUN_TEST(test_ctrl_delete_resets_input_state);

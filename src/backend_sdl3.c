@@ -3350,13 +3350,44 @@ static bool modifier_or_lock_key(int term_key)
     }
 }
 
+/* Modifiers that turn a printable key into a command key rather than
+ * text. Ctrl and Alt do everywhere; on macOS the Command (GUI) modifier
+ * does too, so Cmd+C/Cmd+V arrive as key events for the app's host
+ * shortcut handling and Cmd+key text input is suppressed. */
+static bool sdl3_modifier_consumes_text(SDL_Keymod mod)
+{
+    if (mod & (SDL_KMOD_CTRL | SDL_KMOD_ALT))
+        return true;
+#ifdef __APPLE__
+    if (mod & SDL_KMOD_GUI)
+        return true;
+#endif
+    return false;
+}
+
+/* The macOS host copy/paste chords resolve as key events even though
+ * Command is otherwise not a text-consuming modifier on the key path. */
+static bool sdl3_is_macos_copy_paste(const SDL_KeyboardEvent *ev)
+{
+#ifdef __APPLE__
+    if (!(ev->mod & SDL_KMOD_GUI) ||
+        (ev->mod & (SDL_KMOD_CTRL | SDL_KMOD_ALT)))
+        return false;
+    return ev->key == SDLK_C || ev->key == SDLK_V;
+#else
+    (void)ev;
+    return false;
+#endif
+}
+
 /* Resolve an SDL key event to the identity portty forwards to the child: a
  * mapped functional key, or a printable key code and its shifted form.
  * Plain text keys resolve to nothing — their text arrives as
  * SDL_EVENT_TEXT_INPUT. They become key events when Ctrl or Alt makes
- * them a key, when the child asked for `Report all keys as escape
- * codes`, or on a release under `Report event types` (a release has no
- * text, so the engine reports it as a CSI-u key). */
+ * them a key, when macOS Command is held with C/V, when the child asked
+ * for `Report all keys as escape codes`, or on a release under `Report
+ * event types` (a release has no text, so the engine reports it as a
+ * CSI-u key). */
 static bool sdl_resolve_key(const SDL_KeyboardEvent *ev, bool report_all,
                             bool text_release, int *term_key,
                             uint32_t *codepoint, uint32_t *shifted)
@@ -3364,10 +3395,12 @@ static bool sdl_resolve_key(const SDL_KeyboardEvent *ev, bool report_all,
     *term_key = TERM_KEY_NONE;
     *codepoint = 0;
     *shifted = 0;
+    bool command_mod = (ev->mod & (SDL_KMOD_CTRL | SDL_KMOD_ALT)) != 0 ||
+                       sdl3_is_macos_copy_paste(ev);
     for (int i = 0; i < (int)(sizeof(key_map) / sizeof(key_map[0])); i++) {
         if (key_map[i].sdl_key == (int)ev->key) {
             if (keypad_is_text(key_map[i].term_key) && !report_all &&
-                !text_release && !(ev->mod & (SDL_KMOD_CTRL | SDL_KMOD_ALT)))
+                !text_release && !command_mod)
                 return false;
             if (modifier_or_lock_key(key_map[i].term_key) && !report_all)
                 return false;
@@ -3377,8 +3410,7 @@ static bool sdl_resolve_key(const SDL_KeyboardEvent *ev, bool report_all,
     }
     if (ev->scancode == 0)
         return false;
-    if (!report_all && !text_release &&
-        !(ev->mod & (SDL_KMOD_CTRL | SDL_KMOD_ALT)))
+    if (!report_all && !text_release && !command_mod)
         return false;
     /* The key code is the unshifted codepoint: Shift travels in the
      * modifier bitmask. The shifted form folds Shift into the legacy
@@ -3414,10 +3446,10 @@ static void sdl_dispatch_key(Sdl3BackendData *d, RendererSdl3Data *rend,
     /* A key reported as a key event under `Report all keys as escape
      * codes` is the same press as the SDL_EVENT_TEXT_INPUT that follows
      * it; record the pairing so the text handler can drop the duplicate.
-     * A press with Ctrl or Alt held produces no text, and a release
-     * neither; a keypad digit types only with Num Lock on. */
+     * A press with Ctrl, Alt or macOS Command held produces no text, and
+     * a release neither; a keypad digit types only with Num Lock on. */
     if (report_all && event != CFR_KEY_RELEASE &&
-        !(ev->mod & (SDL_KMOD_CTRL | SDL_KMOD_ALT)) &&
+        !sdl3_modifier_consumes_text(ev->mod) &&
         (codepoint || (keypad_is_text(term_key) && (ev->mod & SDL_KMOD_NUM))))
         d->key_expects_text = true;
 
@@ -3765,7 +3797,7 @@ static int sdl3_run(PorttyBackend *self)
                     d->key_expects_text = false;
                     break;
                 }
-                if (!(SDL_GetModState() & (SDL_KMOD_CTRL | SDL_KMOD_ALT))) {
+                if (!sdl3_modifier_consumes_text(SDL_GetModState())) {
                     KeyboardResult result = portty_app_handle_text(
                         d->app, event.text.text);
 

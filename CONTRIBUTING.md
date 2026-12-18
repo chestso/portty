@@ -159,7 +159,7 @@ cd build && make check
 | `test_timer`              | Event-driven timer manager against a fake scheduler (epochs, stale events, deadline grid)                                 |
 | `test_frame_pacer`        | Frame pacer against a simulated display (cadence at 24/30/60 fps, 59.96/144 Hz, stalls, modes)                            |
 | `test_pace_trace`         | Pace trace line format and file round-trip                                                                                |
-| `test_portty_app`         | PorttyApp terminal callbacks                                                                                              |
+| `test_portty_app`         | PorttyApp terminal callbacks and host shortcut classification                                                             |
 | `test_debug_script`       | Script parser                                                                                                             |
 | `test_version`            | `portty_version.h` fields against the version string                                                                      |
 | `test_dpi_scale`          | DPI scale calculations                                                                                                    |

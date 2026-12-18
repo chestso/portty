@@ -300,7 +300,10 @@ drops the release. The legacy encoding has a byte per key, not an event per
 key, so autorepeat must keep working in a shell that never asked for the
 protocol. A shortcut never fires on a release: `Ctrl+Shift+C` copies once,
 on the press, and a release cannot pop the keyboard stack or reset the
-terminal. The scrollback chords (`Ctrl+Shift+Up/Down/PageUp/Down`) are the
+terminal. On macOS the SDL3 backend treats Command (GUI) as a command
+modifier for this path: Cmd+C and Cmd+V resolve as key events and are
+handled by `portty_host_shortcut()` (with Ctrl+Shift+C/V still bound), and
+text input with Command held is suppressed. The scrollback chords (`Ctrl+Shift+Up/Down/PageUp/Down`) are the
 host's on a repeat too, so a held chord keeps scrolling; a key release is
 not input and leaves a scrolled-up view where it is, and so is a bare
 modifier or lock key — even under _Report all keys as escape codes_, where
