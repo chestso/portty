@@ -1274,10 +1274,14 @@ static void test_paste_payload_strips_terminal_controls(void)
     /* File drop: the path's ESC[201~ loses its ESC and stays one quoted
      * word inside the terminal's own paste markers. */
     const char *paths[] = { "/tmp/evil-\x1b[201~; echo PWNED #" };
+    const char *sanitized[] = { "/tmp/evil-[201~; echo PWNED #" };
+    char *expected = shell_quote_join(sanitized, 1);
+    ASSERT_NOT_NULL(expected);
     clear_emit();
     clear_pty_write();
     portty_app_handle_drop(&app, paths, 1);
-    ASSERT_STR_EQ(g_pty_write_buf, "'/tmp/evil-[201~; echo PWNED #'");
+    ASSERT_STR_EQ(g_pty_write_buf, expected);
+    free(expected);
     ASSERT_STR_EQ(g_emit_buf, "\x1b[200~\x1b[201~");
     ASSERT_NULL(strchr(g_pty_write_buf, '\x1b'));
 
