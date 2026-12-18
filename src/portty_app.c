@@ -275,9 +275,33 @@ static bool app_paste_clipboard_files(PorttyApp *app)
     return false;
 }
 
-/* Paste the clipboard (Ctrl+Shift+V, middle click). Ignored while the
- * pager overlay is up: the pager is modal, and clipboard text must not
- * reach the shell behind it. */
+/* Middle-click pastes the primary selection (not the clipboard): read it
+ * through the backend's primary text data, normalize line endings and
+ * send it through the same bracketed, sanitized paste writer. */
+static void app_paste_primary_selection(PorttyApp *app)
+{
+    if (!app || !app->backend || !app->backend->clipboard_data)
+        return;
+    size_t len = 0;
+    void *data = app->backend->clipboard_data(
+        app->backend, "text/plain;charset=utf-8", true, &len);
+    if (!data)
+        return;
+    if (len > 0) {
+        size_t plen = 0;
+        char *paste = terminal_paste_normalize((const char *)data, len, &plen);
+        if (paste) {
+            app_send_paste(app, paste, plen);
+            free(paste);
+        }
+    }
+    if (app->backend->clipboard_release)
+        app->backend->clipboard_release(app->backend, data);
+}
+
+/* Paste the clipboard (Ctrl+Shift+V, right-click paste). Ignored while
+ * the pager overlay is up: the pager is modal, and clipboard text must
+ * not reach the shell behind it. */
 void portty_app_paste_clipboard(PorttyApp *app)
 {
     if (!app || !app->backend || pager_active(app->pager))
@@ -1332,7 +1356,8 @@ static bool app_pointer_event(PorttyApp *app, int pixel_x, int pixel_y,
     if (button == 4 || button == 5)
         return false;
 
-    if (in_altscreen && !shift_held && mouse_mode == 0 && button != 3)
+    if (in_altscreen && !shift_held && mouse_mode == 0 && button != 3 &&
+        button != 2)
         return hover_changed;
 
     int display_row, display_col;
@@ -1421,6 +1446,11 @@ static bool app_pointer_event(PorttyApp *app, int pixel_x, int pixel_y,
 
     if (button != 0 && pressed)
         portty_app_set_autoscroll(app, false);
+
+    if (button == 2 && pressed) {
+        app_paste_primary_selection(app);
+        return true;
+    }
 
     if (button == 3 && pressed) {
         if (terminal_selection_active(app->term)) {

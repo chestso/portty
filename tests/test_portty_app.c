@@ -107,6 +107,7 @@ typedef struct
     bool pause_called;
     bool resume_called;
     char clipboard_text[64];
+    char primary_text[64];
     char clipboard_mimes_list[128];
     char clipboard_data_buf[64];
     char clipboard_uri_list[256];
@@ -208,7 +209,14 @@ static void *backend_clipboard_data(PorttyBackend *self, const char *mime,
     if (strcmp(mime, "oversized/type") == 0)
         return NULL;
     const char *src = NULL;
-    if (strcmp(mime, "text/uri-list") == 0) {
+    if (primary) {
+        if (strcmp(mime, "text/plain;charset=utf-8") != 0 &&
+            strcmp(mime, "text/plain") != 0)
+            return NULL;
+        if (g_state.primary_text[0] == '\0')
+            return NULL;
+        src = g_state.primary_text;
+    } else if (strcmp(mime, "text/uri-list") == 0) {
         if (g_state.clipboard_uri_list[0] == '\0')
             return NULL;
         src = g_state.clipboard_uri_list;
@@ -1166,6 +1174,82 @@ static void test_paste_nonlocal_uri_list_falls_through(void)
 
     terminal_destroy(term);
     free(term);
+}
+
+/* Middle-click pastes the primary selection, not the clipboard, through
+ * the same bracketed/sanitized writer; it also works on the alternate
+ * screen when the child does not own the pointer. An empty primary
+ * selection pastes nothing (no clipboard fallback). */
+static void test_middle_click_pastes_primary_selection(void)
+{
+    reset_state();
+    clear_emit();
+    clear_pty_write();
+    snprintf(g_state.clipboard_text, sizeof(g_state.clipboard_text), "%s",
+             "clipboard text");
+    snprintf(g_state.primary_text, sizeof(g_state.primary_text), "%s",
+             "primary text");
+    TerminalBackend *term = create_emit_term();
+    static int fake_pty_storage;
+    PorttyApp app = {
+        .term = term,
+        .backend = &g_stub_backend,
+        .pty = (PtyContext *)&fake_pty_storage,
+    };
+    feed_str(term, "\x1b[?2004h");
+
+    ASSERT_TRUE(
+        portty_app_handle_pointer_button(&app, 10, 10, 2, true, 1, 0));
+    ASSERT_STR_EQ(g_pty_write_buf, "primary text");
+    ASSERT_STR_EQ(g_emit_buf, "\x1b[200~\x1b[201~");
+    ASSERT_EQ(g_state.clipboard_data_calls, 1);
+    ASSERT_EQ(g_state.clipboard_release_calls, 1);
+
+    /* Alternate screen without mouse tracking: the host still handles
+     * middle click. */
+    feed_str(term, "\x1b[?1049h");
+    ASSERT_TRUE(terminal_is_altscreen(term));
+    clear_emit();
+    clear_pty_write();
+    ASSERT_TRUE(
+        portty_app_handle_pointer_button(&app, 10, 10, 2, true, 1, 0));
+    ASSERT_STR_EQ(g_pty_write_buf, "primary text");
+    ASSERT_STR_EQ(g_emit_buf, "\x1b[200~\x1b[201~");
+
+    /* Empty primary selection: nothing is pasted; the clipboard is not a
+     * fallback. */
+    snprintf(g_state.primary_text, sizeof(g_state.primary_text), "%s", "");
+    clear_emit();
+    clear_pty_write();
+    ASSERT_TRUE(
+        portty_app_handle_pointer_button(&app, 10, 10, 2, true, 1, 0));
+    ASSERT_EQ(g_pty_write_len, (size_t)0);
+    ASSERT_STR_EQ(g_emit_buf, "");
+
+    /* Mouse tracking owns the pointer: the click is forwarded to the
+     * child instead of pasting the primary selection. */
+    reset_state();
+    clear_emit();
+    clear_pty_write();
+    snprintf(g_state.primary_text, sizeof(g_state.primary_text), "%s",
+             "primary text");
+    TerminalBackend *track_term = create_emit_term();
+    PorttyApp track_app = {
+        .term = track_term,
+        .backend = &g_stub_backend,
+        .pty = (PtyContext *)&fake_pty_storage,
+    };
+    feed_str(track_term, "\x1b[?1000h");
+    ASSERT_TRUE(terminal_get_mouse_mode(track_term) > 0);
+    ASSERT_TRUE(portty_app_handle_pointer_button(&track_app, 10, 10, 2, true,
+                                                 1, 0));
+    ASSERT_EQ(g_pty_write_len, (size_t)0);
+    ASSERT_TRUE(g_emit_buf[0] != '\0');
+
+    terminal_destroy(term);
+    free(term);
+    terminal_destroy(track_term);
+    free(track_term);
 }
 
 /* A dropped filename or clipboard payload carrying its own bracketed-paste
@@ -2305,6 +2389,7 @@ int main(int argc, char *argv[])
     RUN_TEST(test_paste_uri_list_pastes_like_drop);
     RUN_TEST(test_paste_gnome_copied_files_as_drop);
     RUN_TEST(test_paste_nonlocal_uri_list_falls_through);
+    RUN_TEST(test_middle_click_pastes_primary_selection);
     RUN_TEST(test_paste_payload_strips_terminal_controls);
     RUN_TEST(test_paste_event_failure_falls_back);
     RUN_TEST(test_cwd_change_forwards_dir);
