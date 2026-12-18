@@ -147,3 +147,6 @@ src/clip_policy.h	Clipboard read consent policy interface
 tests/test_clip_policy.c	Clipboard read consent policy tests
 tests/test_shell_quote.c	Shell quoting of dropped file paths tests
 tests/test_uri_list.c	text/uri-list parsing for dropped file paths tests
+src/paste_sanitize.c	Terminal-control sanitizing for pasted payloads
+src/paste_sanitize.h	Terminal-control sanitizing for pasted payloads interface
+tests/test_paste_sanitize.c	Terminal-control sanitizing for pasted payloads tests

@@ -80,6 +80,7 @@ PORTTY_COMMON_SRC = \
     png_writer.c png_reader.c qoi_writer.c \
     portty_conf.c diag.c dump.c pager.c timer.c path_compat.c os_compat.c display_info.c \
     shell_quote.c \
+    paste_sanitize.c paste_sanitize.h \
     clip_policy.c clip_policy.h \
     term_colors.c term_colors.h \
     embedded_term.c embedded_term.h \
@@ -152,6 +153,7 @@ EXTRA_DIST = native_input_wayland.c native_input_none.c \
     rend_common.h rend_sdl3_atlas.h rend_sdl3.h rend_sdl3_shader.h \
     rend_sdl3_upload.h \
     shell_quote.h \
+    paste_sanitize.h \
     uri_list.h \
     clip_policy.h \
     term_cfr.h term.h term_colors.h timer.h \

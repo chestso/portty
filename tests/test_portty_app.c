@@ -961,6 +961,49 @@ static void test_paste_text_when_policy_off_and_mode_on(void)
     free(term);
 }
 
+/* A dropped filename or clipboard payload carrying its own bracketed-paste
+ * end marker must not split the paste: the ESC and other terminal controls
+ * are stripped before the payload reaches the PTY, and the paste markers
+ * stay intact. */
+static void test_paste_payload_strips_terminal_controls(void)
+{
+    reset_state();
+    clear_emit();
+    clear_pty_write();
+    TerminalBackend *term = create_emit_term();
+    static int fake_pty_storage;
+    PorttyApp app = {
+        .term = term,
+        .backend = &g_stub_backend,
+        .pty = (PtyContext *)&fake_pty_storage,
+    };
+    feed_str(term, "\x1b[?2004h");
+    ASSERT_TRUE(terminal_get_mode(term, CFR_MODE_BRACKETED_PASTE));
+
+    /* File drop: the path's ESC[201~ loses its ESC and stays one quoted
+     * word inside the terminal's own paste markers. */
+    const char *paths[] = { "/tmp/evil-\x1b[201~; echo PWNED #" };
+    clear_emit();
+    clear_pty_write();
+    portty_app_handle_drop(&app, paths, 1);
+    ASSERT_STR_EQ(g_pty_write_buf, "'/tmp/evil-[201~; echo PWNED #'");
+    ASSERT_STR_EQ(g_emit_buf, "\x1b[200~\x1b[201~");
+    ASSERT_NULL(strchr(g_pty_write_buf, '\x1b'));
+
+    /* Clipboard text goes through the same writer; BEL disappears too. */
+    snprintf(g_state.clipboard_text, sizeof(g_state.clipboard_text), "%s",
+             "evil-\x1b[201~; echo PWNED #\x07");
+    clear_emit();
+    clear_pty_write();
+    portty_app_paste_clipboard(&app);
+    ASSERT_STR_EQ(g_pty_write_buf, "evil-[201~; echo PWNED #");
+    ASSERT_STR_EQ(g_emit_buf, "\x1b[200~\x1b[201~");
+    ASSERT_NULL(strchr(g_pty_write_buf, '\x1b'));
+
+    terminal_destroy(term);
+    free(term);
+}
+
 /* A failed paste event (no clipboard to list) revokes the OTP and falls
  * back to the text path. */
 static void test_paste_event_failure_falls_back(void)
@@ -1965,6 +2008,7 @@ int main(int argc, char *argv[])
     RUN_TEST(test_paste_event_when_mode_on);
     RUN_TEST(test_paste_text_when_mode_off);
     RUN_TEST(test_paste_text_when_policy_off_and_mode_on);
+    RUN_TEST(test_paste_payload_strips_terminal_controls);
     RUN_TEST(test_paste_event_failure_falls_back);
     RUN_TEST(test_cwd_change_forwards_dir);
     RUN_TEST(test_bell_notifies_panel);

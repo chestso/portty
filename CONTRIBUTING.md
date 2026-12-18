@@ -147,6 +147,7 @@ cd build && make check
 | `test_clip_policy`        | Clipboard read consent policy: modes, OTP issue/revoke/consume, TTL, constant-time compare, OS RNG smoke       |
 | `test_clipboard_deferred` | Deferred-clipboard-free linked list logic                                                                      |
 | `test_paste_normalize`    | Clipboard line-ending normalization                                                                            |
+| `test_paste_sanitize`     | Terminal-control stripping of pasted and dropped payloads                                                      |
 | `test_shell_quote`        | Shell quoting of dropped file paths (POSIX + Windows styles, join)                                             |
 | `test_uri_list`           | text/uri-list parsing for dropped file paths (local file URIs, comments, escapes)                              |
 | `test_scroll`             | Mouse-wheel scroll logic (sub-tick accumulation)                                                               |

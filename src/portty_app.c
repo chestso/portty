@@ -16,6 +16,7 @@
 #include "lottie_raster.h"
 #include "os_compat.h"
 #include "pager.h"
+#include "paste_sanitize.h"
 #include "portty_backend.h"
 #include "portty_panel.h"
 #include "portty_pty.h"
@@ -79,18 +80,28 @@ static void app_release_selection_pause(PorttyApp *app)
 /* Canonical paste writer: every paste source (shortcut, middle click,
  * file drop) goes through here, so the selection's PTY pause is always
  * released and the payload is bracketed exactly when the child asked
- * for bracketed paste. The bytes are sent as-is — newline normalization
- * belongs to the clipboard callers, not here: a quoted file path may
- * legitimately contain a literal newline. */
+ * for bracketed paste. Terminal control characters are stripped before
+ * the bytes reach the PTY: a payload's own ESC[201~ would otherwise end
+ * a bracketed paste early and let the rest be read as typed input.
+ * Tabs and line endings survive; newline normalization belongs to the
+ * clipboard callers, not here: a quoted file path may legitimately
+ * contain a literal newline. */
 static void app_send_paste(PorttyApp *app, const char *data, size_t len)
 {
-    if (!app->pty || !data || len == 0)
+    if (!app || !app->pty || !data || len == 0)
         return;
-    if (terminal_selection_active(app->term))
-        app_release_selection_pause(app);
-    terminal_start_paste(app->term);
-    pty_write(app->pty, data, len);
-    terminal_end_paste(app->term);
+    size_t clean_len = 0;
+    char *clean = paste_sanitize(data, len, &clean_len);
+    if (!clean)
+        return;
+    if (clean_len > 0) {
+        if (terminal_selection_active(app->term))
+            app_release_selection_pause(app);
+        terminal_start_paste(app->term);
+        pty_write(app->pty, clean, clean_len);
+        terminal_end_paste(app->term);
+    }
+    free(clean);
 }
 
 /* ── OSC 5522 clipboard read hooks (app policy + backend data) ── */
