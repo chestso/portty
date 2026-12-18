@@ -219,7 +219,7 @@ test_rend_common_LDADD = -lm
 test_portty_app_SOURCES = test_portty_app.c $(TEST_COMMON) \
     ../src/portty_app.c $(TERM_SOURCES) \
     ../src/pager.c ../src/embedded_term.c ../src/rend_common.c \
-    ../src/portty_panel.c ../src/shell_quote.c \
+    ../src/portty_panel.c ../src/shell_quote.c ../src/uri_list.c \
     ../src/paste_sanitize.c \
     ../src/portty_conf.c ../src/clip_policy.c ../src/os_compat.c \
     ../src/diag.c ../src/dump.c ../src/font.c \

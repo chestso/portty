@@ -23,6 +23,7 @@
 #include "rend_common.h"
 #include "shell_quote.h"
 #include "term.h"
+#include "uri_list.h"
 #include <coffer/coffer.h>
 #include <math.h>
 #include <stdio.h>
@@ -203,7 +204,7 @@ static bool mime_list_has_image(const char *list)
     return false;
 }
 
-/* Whether the system clipboard advertises an image/* type. Queried only
+/* Whether the system clipboard advertises an image MIME type. Queried only
  * after the text read came back empty, so a uri-list or plain text type
  * never reaches here. */
 static bool app_clipboard_has_image(PorttyApp *app)
@@ -233,6 +234,39 @@ static void app_send_empty_paste(PorttyApp *app)
     terminal_end_paste(app->term);
 }
 
+/* A file copied in a file manager arrives as a text/uri-list (or GNOME's
+ * x-special/gnome-copied-files) and no text. Turn the local file URIs
+ * into paths and paste them through the same quoted-word drop path; true
+ * when the clipboard carried at least one local file. */
+static bool app_paste_clipboard_files(PorttyApp *app)
+{
+    if (!app || !app->backend || !app->backend->clipboard_data)
+        return false;
+    static const char *const mimes[] = {
+        "text/uri-list",
+        "x-special/gnome-copied-files",
+    };
+    for (size_t i = 0; i < sizeof(mimes) / sizeof(mimes[0]); i++) {
+        size_t len = 0;
+        void *data = app->backend->clipboard_data(app->backend, mimes[i],
+                                                  false, &len);
+        if (!data)
+            continue;
+        size_t n = 0;
+        char **paths = len > 0 ? uri_list_parse((const char *)data, len, &n)
+                               : NULL;
+        if (app->backend->clipboard_release)
+            app->backend->clipboard_release(app->backend, data);
+        if (paths && n > 0) {
+            portty_app_handle_drop(app, (const char *const *)paths, n);
+            uri_list_free(paths, n);
+            return true;
+        }
+        uri_list_free(paths, n);
+    }
+    return false;
+}
+
 /* Paste the clipboard (Ctrl+Shift+V, middle click). Ignored while the
  * pager overlay is up: the pager is modal, and clipboard text must not
  * reach the shell behind it. */
@@ -258,6 +292,8 @@ void portty_app_paste_clipboard(PorttyApp *app)
             app_send_paste(app, paste, plen);
             free(paste);
         }
+    } else if (app_paste_clipboard_files(app)) {
+        /* File manager copy: pasted as shell-quoted paths like a drop. */
     } else if (app_clipboard_has_image(app)) {
         app_send_empty_paste(app);
     }

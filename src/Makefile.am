@@ -79,7 +79,7 @@ PORTTY_COMMON_SRC = \
     colr.c base64.c \
     png_writer.c png_reader.c qoi_writer.c \
     portty_conf.c diag.c dump.c pager.c timer.c path_compat.c os_compat.c display_info.c \
-    shell_quote.c \
+    shell_quote.c uri_list.c \
     paste_sanitize.c paste_sanitize.h \
     clip_policy.c clip_policy.h \
     term_colors.c term_colors.h \
@@ -97,7 +97,6 @@ PORTTY_COMMON_LDADD = $(FREETYPE_LIBS) $(HARFBUZZ_LIBS) \
 portty_SOURCES = main.c $(PORTTY_COMMON_SRC) \
     backend_sdl3.c rend_sdl3.c rend_sdl3_atlas.c \
     rend_sdl3_shader.c rend_sdl3_upload.c \
-    uri_list.c \
     $(NATIVE_INPUT_SOURCE) native_input.h
 portty_CFLAGS = $(PORTTY_COMMON_CFLAGS) $(SDL3_CFLAGS) \
     -DPORTTY_DATADIR='"$(datadir)"' -Wall -Wextra

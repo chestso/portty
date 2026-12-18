@@ -14,6 +14,7 @@
 #include "../src/term.h"
 #include "../src/term_cfr.h"
 #include "../src/portty_pty.h"
+#include "../src/shell_quote.h"
 #include "base64.h"
 #include <coffer/coffer.h>
 #include <stdio.h>
@@ -108,6 +109,8 @@ typedef struct
     char clipboard_text[64];
     char clipboard_mimes_list[128];
     char clipboard_data_buf[64];
+    char clipboard_uri_list[256];
+    char clipboard_gnome_files[256];
     int clipboard_mimes_calls;
     int clipboard_data_calls;
     int clipboard_release_calls;
@@ -204,15 +207,27 @@ static void *backend_clipboard_data(PorttyBackend *self, const char *mime,
     /* The SDL3 backend refuses a type over 16 MiB by returning NULL. */
     if (strcmp(mime, "oversized/type") == 0)
         return NULL;
-    if (strcmp(mime, "text/plain;charset=utf-8") != 0 &&
-        strcmp(mime, "text/plain") != 0)
+    const char *src = NULL;
+    if (strcmp(mime, "text/uri-list") == 0) {
+        if (g_state.clipboard_uri_list[0] == '\0')
+            return NULL;
+        src = g_state.clipboard_uri_list;
+    } else if (strcmp(mime, "x-special/gnome-copied-files") == 0) {
+        if (g_state.clipboard_gnome_files[0] == '\0')
+            return NULL;
+        src = g_state.clipboard_gnome_files;
+    } else if (strcmp(mime, "text/plain;charset=utf-8") == 0 ||
+               strcmp(mime, "text/plain") == 0) {
+        src = g_state.clipboard_data_buf;
+    } else {
         return NULL;
-    size_t n = strlen(g_state.clipboard_data_buf);
+    }
+    size_t n = strlen(src);
     char *copy = malloc(n ? n : 1);
     if (!copy)
         return NULL;
     if (n)
-        memcpy(copy, g_state.clipboard_data_buf, n);
+        memcpy(copy, src, n);
     *len = n;
     return copy;
 }
@@ -1040,6 +1055,117 @@ static void test_paste_empty_paste_for_image_clipboard(void)
     free(plain_term);
     terminal_destroy(other_term);
     free(other_term);
+}
+
+/* A file manager copy is a text/uri-list (with no text): pasting it sends
+ * the local paths through the drop path as shell-quoted words, even when
+ * the clipboard also advertises an image type — the uri-list is not an
+ * image-only clipboard. */
+static void test_paste_uri_list_pastes_like_drop(void)
+{
+    reset_state();
+    clear_emit();
+    clear_pty_write();
+    snprintf(g_state.clipboard_mimes_list,
+             sizeof(g_state.clipboard_mimes_list), "%s",
+             "text/uri-list image/png");
+    snprintf(g_state.clipboard_uri_list,
+             sizeof(g_state.clipboard_uri_list), "%s",
+             "# comment\r\nfile:///tmp/a%20b.txt\r\nfile:///tmp/c.txt\r\n");
+    TerminalBackend *term = create_emit_term();
+    static int fake_pty_storage;
+    PorttyApp app = {
+        .term = term,
+        .backend = &g_stub_backend,
+        .pty = (PtyContext *)&fake_pty_storage,
+    };
+    feed_str(term, "\x1b[?2004h");
+
+    clear_emit();
+    clear_pty_write();
+    portty_app_paste_clipboard(&app);
+
+    const char *paths[] = { "/tmp/a b.txt", "/tmp/c.txt" };
+    char *expected = shell_quote_join(paths, 2);
+    ASSERT_NOT_NULL(expected);
+    ASSERT_STR_EQ(g_pty_write_buf, expected);
+    ASSERT_STR_EQ(g_emit_buf, "\x1b[200~\x1b[201~");
+    ASSERT_EQ(g_state.clipboard_data_calls, 1);
+    ASSERT_EQ(g_state.clipboard_release_calls, 1);
+    ASSERT_EQ(g_state.clipboard_mimes_calls, 0);
+    free(expected);
+
+    terminal_destroy(term);
+    free(term);
+}
+
+/* GNOME's x-special/gnome-copied-files carries a copy/cut first line
+ * before the URIs; it is a fallback when text/uri-list is unavailable. */
+static void test_paste_gnome_copied_files_as_drop(void)
+{
+    reset_state();
+    clear_emit();
+    clear_pty_write();
+    snprintf(g_state.clipboard_mimes_list,
+             sizeof(g_state.clipboard_mimes_list), "%s",
+             "x-special/gnome-copied-files");
+    snprintf(g_state.clipboard_gnome_files,
+             sizeof(g_state.clipboard_gnome_files), "%s",
+             "copy\nfile:///tmp/hello%20world.txt\n");
+    TerminalBackend *term = create_emit_term();
+    static int fake_pty_storage;
+    PorttyApp app = {
+        .term = term,
+        .backend = &g_stub_backend,
+        .pty = (PtyContext *)&fake_pty_storage,
+    };
+
+    portty_app_paste_clipboard(&app);
+
+    const char *paths[] = { "/tmp/hello world.txt" };
+    char *expected = shell_quote_join(paths, 1);
+    ASSERT_NOT_NULL(expected);
+    ASSERT_STR_EQ(g_pty_write_buf, expected);
+    ASSERT_EQ(g_state.clipboard_data_calls, 2);
+    ASSERT_EQ(g_state.clipboard_release_calls, 1);
+    ASSERT_EQ(g_state.clipboard_mimes_calls, 0);
+    free(expected);
+
+    terminal_destroy(term);
+    free(term);
+}
+
+/* A uri-list carrying no local file falls through: an image-only
+ * clipboard still gets the empty bracketed paste, not a bogus path. */
+static void test_paste_nonlocal_uri_list_falls_through(void)
+{
+    reset_state();
+    clear_emit();
+    clear_pty_write();
+    snprintf(g_state.clipboard_mimes_list,
+             sizeof(g_state.clipboard_mimes_list), "%s",
+             "text/uri-list image/png");
+    snprintf(g_state.clipboard_uri_list,
+             sizeof(g_state.clipboard_uri_list), "%s",
+             "https://example.com/a\n#comment\n");
+    TerminalBackend *term = create_emit_term();
+    static int fake_pty_storage;
+    PorttyApp app = {
+        .term = term,
+        .backend = &g_stub_backend,
+        .pty = (PtyContext *)&fake_pty_storage,
+    };
+    feed_str(term, "\x1b[?2004h");
+
+    portty_app_paste_clipboard(&app);
+
+    ASSERT_STR_EQ(g_pty_write_buf, "");
+    ASSERT_STR_EQ(g_emit_buf, "\x1b[200~\x1b[201~");
+    ASSERT_EQ(g_state.clipboard_data_calls, 2);
+    ASSERT_EQ(g_state.clipboard_mimes_calls, 1);
+
+    terminal_destroy(term);
+    free(term);
 }
 
 /* A dropped filename or clipboard payload carrying its own bracketed-paste
@@ -2090,6 +2216,9 @@ int main(int argc, char *argv[])
     RUN_TEST(test_paste_text_when_mode_off);
     RUN_TEST(test_paste_text_when_policy_off_and_mode_on);
     RUN_TEST(test_paste_empty_paste_for_image_clipboard);
+    RUN_TEST(test_paste_uri_list_pastes_like_drop);
+    RUN_TEST(test_paste_gnome_copied_files_as_drop);
+    RUN_TEST(test_paste_nonlocal_uri_list_falls_through);
     RUN_TEST(test_paste_payload_strips_terminal_controls);
     RUN_TEST(test_paste_event_failure_falls_back);
     RUN_TEST(test_cwd_change_forwards_dir);
