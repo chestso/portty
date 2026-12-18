@@ -2,11 +2,12 @@
  * portty — Native input beyond SDL3 interface
  *
  * Where SDL cannot express something portty needs, this module talks to the
- * platform directly. It starts with one capability: the left button's real
- * state while a selection drag is live. On Wayland SDL never reports the
- * release of a drag that crosses the window edge (it fabricates one on the
- * pointer-leave and then deduplicates the real one away), so the drag follows
- * the pointer forever. See docs/native-input.md for the evidence.
+ * platform directly. On Wayland SDL never reports the release of a drag that
+ * crosses the window edge (it fabricates one on the pointer-leave and then
+ * deduplicates the real one away), so the drag follows the pointer forever.
+ * The same platform layer owns Wayland drag-and-drop and clipboard reads,
+ * where SDL 3.4.22 drops file drops that also offer a text MIME type. See
+ * docs/native-input.md for the evidence.
  *
  * Adding a platform: write native_input_<platform>.c with this header, add it
  * to the automake conditional in src/Makefile.am, and return NULL from
@@ -26,6 +27,12 @@
 // platform implementation, which reads the window properties it needs.
 struct SDL_Window;
 
+typedef enum
+{
+    NATIVE_DROP_FILES, // `text` is a text/uri-list payload
+    NATIVE_DROP_TEXT,  // `text` is plain text, newlines intact
+} NativeDropKind;
+
 typedef struct
 {
     // The left button state, straight from the platform. Sent for presses and
@@ -36,6 +43,11 @@ typedef struct
     // nested in SDL's own pump: implementations must not call back into the
     // backend from here. Record the state, then call wake().
     void (*left_button)(void *userdata, bool pressed);
+
+    // A drop delivered by the platform. `text` is NUL-terminated and valid
+    // only for this call. Called from the same dispatch context as
+    // left_button: copy the payload and call wake().
+    void (*drop)(void *userdata, NativeDropKind kind, const char *text);
 
     // Break a blocked SDL_WaitEvent so the event loop runs a pass and applies
     // what was recorded.
@@ -50,5 +62,25 @@ typedef struct NativeInput NativeInput;
 NativeInput *native_input_create(struct SDL_Window *window,
                                  const NativeInputSink *sink, void *userdata);
 void native_input_destroy(NativeInput *self);
+
+// ── Native clipboard reads ─────────────────────────────────────────────
+//
+// All buffers returned by these calls are SDL_malloc'd; release them with
+// SDL_free(). The functions return false/0/NULL on non-Wayland platforms or
+// when no selection offer is available.
+
+// True while the compositor has a selection offer for the focused window.
+bool native_input_clipboard_available(const NativeInput *self);
+// The MIME types advertised by the current selection offer.
+size_t native_input_clipboard_mime_count(const NativeInput *self);
+const char *native_input_clipboard_mime_at(const NativeInput *self,
+                                           size_t index);
+bool native_input_clipboard_has_mime(const NativeInput *self,
+                                     const char *mime);
+// Read the first available text MIME as a NUL-terminated UTF-8 string.
+char *native_input_clipboard_text(NativeInput *self);
+// Read one MIME type. `*len` receives the byte count.
+void *native_input_clipboard_read(NativeInput *self, const char *mime,
+                                  size_t *len);
 
 #endif

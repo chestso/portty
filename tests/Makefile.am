@@ -16,7 +16,7 @@ EXTRA_DIST = test_helpers.h font_stubs.c test-pace-report.sh test-thai-clusters.
 # The Thai-cluster regression test drives the built portty binary.
 AM_TESTS_ENVIRONMENT = PORTTY_BIN='$(abs_top_builddir)/src/portty' PORTTY_LOTTIE='$(HAVE_THORVG)'
 
-check_PROGRAMS = test_conf test_term_cfr test_osc52 test_sixel test_osc1337 test_kitty test_lottie test_lottie_raster test_lottie_cache test_diag test_dump test_clipboard_deferred test_paste_normalize test_shell_quote test_altscreen_mouse test_path_compat test_boxdraw test_cursor_render test_scroll test_timer test_rend_common test_portty_app test_debug_script test_selection_extend test_selection_scroll test_vs15_routing test_dpi_scale test_content_scale test_mouse_scale test_panel test_link_hint test_version test_pace_trace test_frame_pacer test_clip_policy
+check_PROGRAMS = test_conf test_term_cfr test_osc52 test_sixel test_osc1337 test_kitty test_lottie test_lottie_raster test_lottie_cache test_diag test_dump test_clipboard_deferred test_paste_normalize test_shell_quote test_uri_list test_altscreen_mouse test_path_compat test_boxdraw test_cursor_render test_scroll test_timer test_rend_common test_portty_app test_debug_script test_selection_extend test_selection_scroll test_vs15_routing test_dpi_scale test_content_scale test_mouse_scale test_panel test_link_hint test_version test_pace_trace test_frame_pacer test_clip_policy
 
 # test_atlas — SDL3 GPU atlas packing. Requires SDL3 backend.
 check_PROGRAMS += test_atlas
@@ -58,6 +58,11 @@ test_paste_normalize_CFLAGS = $(TEST_CFLAGS)
 # real module — both quoting styles are tested on every platform.
 test_shell_quote_SOURCES = test_shell_quote.c $(TEST_COMMON) ../src/shell_quote.c
 test_shell_quote_CFLAGS = $(TEST_CFLAGS)
+
+# text/uri-list parsing for dropped file paths. Pure string transform, links
+# the real module.
+test_uri_list_SOURCES = test_uri_list.c $(TEST_COMMON) ../src/uri_list.c
+test_uri_list_CFLAGS = $(TEST_CFLAGS)
 
 # Altscreen + mouse-tracking mode state through the coffer bridge.
 # Regression test for the on_mouse guard: altscreen without mouse_mode

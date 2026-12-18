@@ -21,8 +21,8 @@ src/font_resolve_w32.c	GDI font resolver for Windows
 src/frame_pacer.c	Frame pacer: animation pacing against the display refresh cadence
 src/heap_harden.c	Hardened heap allocator wrapping coffer's allocator
 src/main.c	Application entry point and initialization
-src/native_input_none.c	Native input stub: builds where SDL's button state is authoritative
-src/native_input_wayland.c	Native input on Wayland: wl_seat/wl_pointer button tracking
+src/native_input_none.c	Native input stub for non-Wayland builds
+src/native_input_wayland.c	Native input on Wayland: button, drag-and-drop, and clipboard
 src/os_compat.c	Cross-platform OS helpers: exe path lookup and detached processes
 src/pager.c	In-process pager backed by an overlay coffer terminal
 src/path_compat.c	MSYS2/Unix to native Windows path conversion
@@ -140,7 +140,10 @@ tests/test_osc1337.c	iTerm2 inline image (OSC 1337) end-to-end tests through the
 tests/test_version.c	Generated version header contract tests
 src/shell_quote.c	Shell quoting of dropped file paths
 src/shell_quote.h	Shell quoting of dropped file paths interface
+src/uri_list.c	text/uri-list parsing for dropped file paths
+src/uri_list.h	text/uri-list parsing for dropped file paths interface
 src/clip_policy.c	Clipboard read consent policy: modes, one-time passwords, constant-time comparison
 src/clip_policy.h	Clipboard read consent policy interface
 tests/test_clip_policy.c	Clipboard read consent policy tests
 tests/test_shell_quote.c	Shell quoting of dropped file paths tests
+tests/test_uri_list.c	text/uri-list parsing for dropped file paths tests

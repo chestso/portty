@@ -2,15 +2,33 @@
 
 Status: implemented (2026-12), verified end to end on Mutter/Wayland.
 Scope: `src/native_input.h`, `src/native_input_wayland.c`, `src/native_input_none.c`,
-`src/backend_sdl3.c`, `src/portty_app.{c,h}`, `configure.ac`, `src/Makefile.am`.
+`src/uri_list.{c,h}`, `src/backend_sdl3.c`, `src/portty_app.{c,h}`,
+`tests/test_uri_list.c`, `configure.ac`, `src/Makefile.am`.
 
 ## Why this exists
 
 SDL is not the only possible source of input, and on some platforms it is not a
 sufficient one. This module is the place where portty talks to the platform
-directly when SDL cannot express something. It starts with exactly one
-capability that SDL provably cannot deliver on Wayland: **the left button's real
-state while a selection drag is live.**
+directly when SDL cannot express something. On Wayland it carries three
+capabilities:
+
+1. **The left button's real state while a selection drag is live.** SDL never
+   reports the release of a drag that crosses the window edge (it fabricates
+   one on the pointer-leave and then deduplicates the real one away), so the
+   drag follows the pointer forever.
+2. **Drag-and-drop file and text payloads.** SDL 3.4.22's Wayland data device
+   accepts `text/uri-list` and then overwrites its selected MIME with a text
+   MIME when the source offers both (Nautilus/GTK file lists advertise
+   `text/uri-list`, `text/plain;charset=utf-8`, and
+   `x-special/gnome-copied-files`). On drop SDL runs `SDL_URIToLocal()` over
+   the plain text paths, rejects every line, and sends `DROP_COMPLETE` with no
+   file events — the cursor shows a valid drop target, but nothing is pasted.
+3. **Clipboard reads for external owners.** The native `wl_data_device` is
+   created before the window is shown, while SDL's own data device is still out
+   of focus, so the compositor retires SDL's resource from the seat's
+   data-device list and routes selection offers to the native device. SDL
+   still owns its clipboard source for copy/OSC 52 and self-owned reads; reads
+   of another application's clipboard use the native selection offer.
 
 ### The bug it fixes
 
@@ -65,6 +83,8 @@ same client: up into libdecor's title bar.
 ## Design
 
 One narrow interface, one implementation per platform, selected at build time.
+The Wayland implementation also owns the `wl_data_device`; other platforms use
+SDL's native drag-and-drop and clipboard paths unchanged.
 
 ### Interface — `src/native_input.h`
 
@@ -75,6 +95,9 @@ typedef struct
     // releases; portty only acts on the release (SDL owns drag initiation:
     // click counting, modifiers, panel hit-testing, link clicks).
     void (*left_button)(void *ud, bool pressed);
+    // A platform drop: `text` is a text/uri-list payload or plain text,
+    // NUL-terminated and valid only during the call.
+    void (*drop)(void *ud, NativeDropKind kind, const char *text);
     // Break a blocked SDL_WaitEvent so the loop runs a pass and applies it.
     void (*wake)(void *ud);
 } NativeInputSink;
@@ -86,11 +109,20 @@ typedef struct NativeInput NativeInput;
 NativeInput *native_input_create(SDL_Window *window, const NativeInputSink *sink,
                                  void *ud);
 void native_input_destroy(NativeInput *self);
+
+// Native clipboard reads (SDL_malloc'd buffers, released with SDL_free).
+bool native_input_clipboard_available(const NativeInput *self);
+size_t native_input_clipboard_mime_count(const NativeInput *self);
+const char *native_input_clipboard_mime_at(const NativeInput *self, size_t i);
+bool native_input_clipboard_has_mime(const NativeInput *self, const char *mime);
+char *native_input_clipboard_text(NativeInput *self);
+void *native_input_clipboard_read(NativeInput *self, const char *mime,
+                                  size_t *len);
 ```
 
-Two callbacks, two functions. No event structs, no queues, no coordinate space
-to agree on. A future capability (out-of-window motion for drag-autoscroll,
-tablet pressure, XKB keysyms) is an additive callback, not a redesign.
+Callbacks are additive: a future capability (out-of-window motion for
+drag-autoscroll, tablet pressure, XKB keysyms) is another callback, not a
+redesign.
 
 ### Wayland implementation — `src/native_input_wayland.c`
 
@@ -98,26 +130,40 @@ tablet pressure, XKB keysyms) is an additive callback, not a redesign.
 - Bind our own `wl_seat` → `wl_pointer` from the display registry. A second
   `wl_pointer` on the same seat is legal and gets the full stream; SDL's own is
   untouched, so nothing in SDL changes behaviour.
+- Bind `wl_data_device_manager` (v3) and create our `wl_data_device` from the
+  same seat **before SDL shows the window**. At that moment SDL's own data
+  device is still in the compositor's non-focus list; creating ours retires
+  SDL's resource from the seat's resource list, leaving one data device for
+  both drag-and-drop offers and external selection offers.
 - Keep the proxies on the display's **default queue**: `Wayland_PumpEvents`
-  already ends in `wl_display_dispatch_pending()`, so our listener runs during
+  already ends in `wl_display_dispatch_pending()`, so our listeners run during
   SDL's normal pump. libwayland's "one reader per display" rule stays with SDL;
   no extra queue, fd, thread or poll set.
 - The two `wl_display_roundtrip()` calls needed for discovery run from
-  `sdl3_show_window()`, after the window is mapped and before the event loop —
-  the same place SDL does roundtrips of its own. They block for one round trip.
-- Listener: `button` → if `BTN_LEFT`, `sink->left_button(ud, pressed != 0)`.
-  Nothing else is subscribed to; `motion`, `enter`/`leave`, axis and frame are
-  not in the listener struct.
+  `sdl3_show_window()` before `SDL_ShowWindow()` — the same place SDL does
+  roundtrips of its own, and before the window gains focus. They block for one
+  round trip.
+- Pointer listener: `button` → if `BTN_LEFT`, `sink->left_button(ud, pressed
+  != 0)`. Nothing else is subscribed to; `motion`, `enter`/`leave`, axis and
+  frame are not in the listener struct.
+- Data-device listener: `enter` selects `text/uri-list` (or the first text
+  MIME the source offers) and accepts it; `drop` reads the pipe on the main
+  thread with a bounded poll timeout, calls `sink->drop()`, and finishes the
+  offer. `selection` keeps the current clipboard offer; `native_input_clipboard_*`
+  reads it on demand, and filters SDL's private source-origin MIME from the
+  advertised type list. Plain `text/uri-list` input is parsed by `uri_list.c`
+  (comments, CR/LF lines, `file:` URIs, percent escapes).
 - The sink is called from inside `wl_display_dispatch_pending()`, i.e. nested in
-  SDL's pump, so it must not call back into the backend. It records a flag and
-  calls `wake`; the backend applies it at the end of the pass.
+  SDL's pump, so it must not call back into the backend. It records the payload
+  and calls `wake`; the backend applies it at the end of the pass.
 
 ### `src/native_input_none.c`
 
 Selected when `wayland-client` is unavailable or the platform is not Wayland:
-`native_input_create()` returns NULL, `destroy()` is a no-op. This is the
-template for `native_input_win32.c` / `native_input_cocoa.c`: same header, same sink, chosen
-by an automake conditional.
+`native_input_create()` returns NULL, `destroy()` is a no-op, and the clipboard
+accessors report unavailable so callers fall back to SDL. This is the
+template for `native_input_win32.c` / `native_input_cocoa.c`: same header, same
+sink, chosen by an automake conditional.
 
 ### Backend integration — `src/backend_sdl3.c`
 
@@ -146,7 +192,17 @@ bool left_latch;          // a drag is live: the press happened, nothing ended i
   rather than clearing state directly because a child in mouse-reporting mode
   must hear about the release too; the position is SDL's last known one, which
   only decides the cell that child is told about. If the pointer is no longer
-  over the surface, the hover it resurrects is cleared again.
+  over the surface, the hover it resurrects is cleared again. The same pass
+  applies a queued native drop: `text/uri-list` goes through `uri_list_parse()`
+  and `portty_app_handle_drop()` (quoted shell words), while plain text goes to
+  `portty_app_handle_drop_text()`.
+
+The clipboard backend falls back to the native selection offer when SDL has no
+data for a MIME (`SDL_HasClipboardData()` is false for an external owner after
+the data-device resource is retired), while self-owned clipboard data stays on
+SDL's internal `selection_source` path. `SDL_GetClipboardMimeTypes()` supplies
+the same MIME list format through `sdl3_join_mimes()` when the native selection
+offer has no platform reader.
 
 `-v` narrates the decisions: `Native input: left button down|up`,
 `Ignore SDL's left-button-up: the platform still has it down`,
@@ -201,6 +257,10 @@ Pointer handling lives in the funnels in `backend_sdl3.c` —
 | pointer leaves the content surface      | drag survives; the selection pins at the surface edge; resumes when the pointer is back over it                                                                                                                                         |
 | release outside the surface             | caught by the native listener, drag ends                                                                                                                                                                                                |
 | release inside the surface              | SDL delivers it, or the native one does — the latch makes it idempotent, the drag ends once                                                                                                                                             |
+| file drop from a source offering both   | native `wl_data_device` accepts `text/uri-list`, parses it through `uri_list.c`, and pastes the quoted paths                                                                                                                            |
+| text drop                               | native device accepts a text MIME and pastes it through `portty_app_handle_drop_text()`                                                                                                                                                 |
+| clipboard set from portty               | SDL's data source still owns the selection; self-owned reads use SDL's internal source                                                                                                                                                  |
+| clipboard owned by another app          | native selection offer is read by `native_input_clipboard_*`; mimes and bytes work without SDL's retired data device                                                                                                                    |
 
 ## Testing
 
@@ -208,7 +268,10 @@ Pointer handling lives in the funnels in `backend_sdl3.c` —
    drag, leave, re-enter, motion extends the selection, release ends it, later
    motion does not. This is the app-side contract; the backend's decision rule
    lives in the SDL event loop and is covered end to end instead.
-2. End to end, no human, verified both ways (it fails with the fix removed):
+2. `tests/test_uri_list.c` — `text/uri-list` parsing: `file:` forms, comments,
+   CR/LF separation, percent escapes, local absolute paths, and rejection of
+   remote/non-file/invalid lines.
+3. End to end, no human, verified both ways (it fails with the fix removed):
    `scripts/wayland-drag-e2e.py`. `Mutter.RemoteDesktop`'s D-Bus drives a real
    pointer, and the driver closes the loop on portty's own `-v` log, so it
    needs to know nothing about where the compositor put the window:

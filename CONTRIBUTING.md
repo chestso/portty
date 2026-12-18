@@ -148,6 +148,7 @@ cd build && make check
 | `test_clipboard_deferred` | Deferred-clipboard-free linked list logic                                                                      |
 | `test_paste_normalize`    | Clipboard line-ending normalization                                                                            |
 | `test_shell_quote`        | Shell quoting of dropped file paths (POSIX + Windows styles, join)                                             |
+| `test_uri_list`           | text/uri-list parsing for dropped file paths (local file URIs, comments, escapes)                              |
 | `test_scroll`             | Mouse-wheel scroll logic (sub-tick accumulation)                                                               |
 | `test_boxdraw`            | Procedural box-drawing alignment and coverage-mask ink (CPU pixel buffer)                                      |
 | `test_cursor_render`      | Cursor-only render regression test                                                                             |

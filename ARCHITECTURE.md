@@ -277,13 +277,18 @@ the real release then arrives as "no state change" and is dropped. So
 `native_input_wayland.c` binds its own `wl_seat`/`wl_pointer` off the display
 SDL already owns, on the default queue — libwayland's single reader stays
 SDL's, and no thread, fd, queue or poll set is added. `native_input.h` is the
-narrow sink: the button state plus a wake so a blocked `SDL_WaitEvent` runs a
-pass. `backend_sdl3.c` keeps a drag latch rather than a copy of SDL's button
-state, because after a leave SDL reports `state == 0` for every motion while
-the drag still has to follow the pointer; a release is applied as soon as it
-arrives, never deferred to see whether a leave follows. Builds without
-wayland-client compile `native_input_none.c`. Evidence and the protocol
-details: [docs/native-input.md](docs/native-input.md).
+narrow sink: the button state, platform drop payloads, and a wake so a blocked
+`SDL_WaitEvent` runs a pass. `backend_sdl3.c` keeps a drag latch rather than a
+copy of SDL's button state, because after a leave SDL reports `state == 0` for
+every motion while the drag still has to follow the pointer; a release is
+applied as soon as it arrives, never deferred to see whether a leave follows.
+The same Wayland module owns the `wl_data_device` created before the window is
+shown: SDL 3.4.22's Wayland drag-and-drop selects a text MIME over
+`text/uri-list` when a source offers both, so the native device reads file and
+text drops directly (parsed by `uri_list.c`) and replaces SDL's data device for
+external clipboard reads. Builds without wayland-client compile
+`native_input_none.c`. Evidence and the protocol details:
+[docs/native-input.md](docs/native-input.md).
 
 **Key encoding.** Every key event — press, repeat or release — leaves the
 backend with its identity intact and the engine decides the bytes. SDL's

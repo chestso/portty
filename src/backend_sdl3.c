@@ -35,6 +35,7 @@
 #include "term_cfr.h"
 #include "term_colors.h"
 #include "timer.h"
+#include "uri_list.h"
 #include <SDL3/SDL.h>
 #include <errno.h>
 #include <limits.h>
@@ -300,6 +301,12 @@ struct Sdl3BackendData
     size_t drop_count;
     size_t drop_cap;
 
+    // Native (Wayland) drop delivered inside SDL_PumpEvents; the event loop
+    // applies it once the pump returns (sdl3_apply_native).
+    bool pending_native_drop;
+    NativeDropKind pending_native_drop_kind;
+    char *pending_native_drop_text;
+
     // Debug script infrastructure
     PorttyScript *script;
     ScriptUIExt script_ext;
@@ -493,36 +500,68 @@ static void sdl3_mouse_motion(Sdl3BackendData *d, TerminalBackend *term,
         terminal_mark_dirty(term);
 }
 
-// End a drag whose release the platform saw and SDL did not. Runs once per
-// event-loop pass, after SDL's events for that pass have been handled, so a
-// press that starts a drag is always applied before anything the native
-// stream reports.
+// End a drag whose release the platform saw and SDL did not, and apply a
+// native drop. Runs once per event-loop pass, after SDL's events for that
+// pass have been handled, so a press that starts a drag is always applied
+// before anything the native stream reports.
+static void sdl3_input_side_effects(Sdl3BackendData *d, RendererSdl3Data *rend,
+                                    TerminalBackend *term, bool snap_scroll);
+
+static void sdl3_apply_native_drop(Sdl3BackendData *d, TerminalBackend *term)
+{
+    if (!d->pending_native_drop)
+        return;
+    char *text = d->pending_native_drop_text;
+    NativeDropKind kind = d->pending_native_drop_kind;
+    d->pending_native_drop = false;
+    d->pending_native_drop_text = NULL;
+    if (!text)
+        return;
+    if (kind == NATIVE_DROP_FILES) {
+        size_t n = 0;
+        char **paths = uri_list_parse(text, strlen(text), &n);
+        if (paths && n) {
+            portty_app_handle_drop(d->app, (const char *const *)paths, n);
+            sdl3_input_side_effects(d, &d->rend, term, true);
+        }
+        uri_list_free(paths, n);
+    } else if (text[0]) {
+        portty_app_handle_drop_text(d->app, text);
+        sdl3_input_side_effects(d, &d->rend, term, true);
+    }
+    free(text);
+}
+
 static void sdl3_apply_native(Sdl3BackendData *d, TerminalBackend *term)
 {
-    if (!d->native_release_seen)
-        return;
-    d->native_release_seen = false;
-    if (!d->left_latch)
-        return; // SDL's own release already ended this drag
-    vlog("Native input: ending the drag SDL lost\n");
-    d->left_latch = false;
-    SDL_CaptureMouse(false);
-    // The release carries no position, and by now the pointer is usually
-    // outside the window: the last one SDL saw is the only guess available. It
-    // decides nothing about the drag (which ends where the last motion left
-    // it) — only the cell a child in mouse-reporting mode hears about.
-    float mx, my;
-    SDL_GetMouseState(&mx, &my);
-    int px, py;
-    sdl3_scale_mouse_coords(d, mx, my, &px, &py);
-    if (portty_app_handle_pointer_button(d->app, px, py, 1, false, 0,
-                                         sdl_mod_to_term(SDL_GetModState())))
-        terminal_mark_dirty(term);
-    // A release is not a reason to believe the pointer is over the grid again:
-    // if it is not on this surface, take the hover back out with it.
-    if (SDL_GetMouseFocus() != d->window &&
-        portty_app_revalidate_hover(d->app, -1, -1))
-        terminal_mark_dirty(term);
+    if (d->native_release_seen) {
+        d->native_release_seen = false;
+        if (d->left_latch) {
+            vlog("Native input: ending the drag SDL lost\n");
+            d->left_latch = false;
+            SDL_CaptureMouse(false);
+            // The release carries no position, and by now the pointer is
+            // usually outside the window: the last one SDL saw is the only
+            // guess available. It decides nothing about the drag (which ends
+            // where the last motion left it) — only the cell a child in
+            // mouse-reporting mode hears about.
+            float mx, my;
+            SDL_GetMouseState(&mx, &my);
+            int px, py;
+            sdl3_scale_mouse_coords(d, mx, my, &px, &py);
+            if (portty_app_handle_pointer_button(
+                    d->app, px, py, 1, false, 0,
+                    sdl_mod_to_term(SDL_GetModState())))
+                terminal_mark_dirty(term);
+            // A release is not a reason to believe the pointer is over the
+            // grid again: if it is not on this surface, take the hover back
+            // out with it.
+            if (SDL_GetMouseFocus() != d->window &&
+                portty_app_revalidate_hover(d->app, -1, -1))
+                terminal_mark_dirty(term);
+        }
+    }
+    sdl3_apply_native_drop(d, term);
 }
 
 // ── Native input sink ────────────────────────────────────────────────────
@@ -541,6 +580,24 @@ static void sdl3_native_left_button(void *userdata, bool pressed)
     }
 }
 
+static void sdl3_native_drop(void *userdata, NativeDropKind kind,
+                             const char *text)
+{
+    Sdl3BackendData *d = userdata;
+    if (!d)
+        return;
+    char *copy = strdup(text ? text : "");
+    if (!copy || !copy[0]) {
+        free(copy);
+        return;
+    }
+    free(d->pending_native_drop_text);
+    d->pending_native_drop_text = copy;
+    d->pending_native_drop_kind = kind;
+    d->pending_native_drop = true;
+    sdl3_post_wake();
+}
+
 static void sdl3_native_wake(void *userdata)
 {
     (void)userdata;
@@ -549,6 +606,7 @@ static void sdl3_native_wake(void *userdata)
 
 static const NativeInputSink sdl3_native_sink = {
     .left_button = sdl3_native_left_button,
+    .drop = sdl3_native_drop,
     .wake = sdl3_native_wake,
 };
 
@@ -1524,8 +1582,6 @@ fail_wakeup:
 }
 
 static void sdl3_drop_batch_clear(Sdl3BackendData *d);
-static void sdl3_input_side_effects(Sdl3BackendData *d, RendererSdl3Data *rend,
-                                    TerminalBackend *term, bool snap_scroll);
 
 static void sdl3_destroy(PorttyBackend *self)
 {
@@ -1580,6 +1636,7 @@ static void sdl3_destroy(PorttyBackend *self)
 
     sdl3_drop_batch_clear(d);
     free(d->drop_paths);
+    free(d->pending_native_drop_text);
 
     // Flush any remaining deferred clipboard frees
     while (clipboard_deferred_head) {
@@ -1611,16 +1668,18 @@ static void sdl3_show_window(PorttyBackend *self)
     Sdl3BackendData *d = sdl3_data(self);
     if (d && d->window) {
         vlog("Showing window\n");
-        SDL_ShowWindow(d->window);
 
         // Platform input beyond SDL: on Wayland SDL never reports the release
-        // of a drag that leaves the window (docs/native-input.md). Registered
-        // here, not in init, so the window is mapped before the platform's
-        // event stream is dispatched by the discovery roundtrips.
+        // of a drag that leaves the window (docs/native-input.md). Created
+        // before the window is mapped so the platform data device replaces
+        // SDL's on the compositor's seat list while SDL's is still out of
+        // focus; once the window gains focus the native device owns both
+        // drag-and-drop offers and external clipboard reads.
         if (!d->native) {
             d->native = native_input_create(d->window, &sdl3_native_sink, d);
             vlog("Native input: %s\n", d->native ? "available" : "not used");
         }
+        SDL_ShowWindow(d->window);
     }
 }
 
@@ -1726,7 +1785,12 @@ static bool sdl3_has_focus(PorttyBackend *self)
 
 static char *sdl3_clipboard_get(PorttyBackend *self)
 {
-    (void)self;
+    Sdl3BackendData *d = sdl3_data(self);
+    if (d && d->native && !SDL_HasClipboardText()) {
+        char *text = native_input_clipboard_text(d->native);
+        if (text)
+            return text;
+    }
     return SDL_GetClipboardText();
 }
 
@@ -1783,28 +1847,9 @@ static void sdl3_clipboard_free(PorttyBackend *self, char *text)
 
 /* ── OSC 5522 clipboard reads (main thread only: the parse path) ── */
 
-static char *sdl3_clipboard_mimes(PorttyBackend *self, bool primary)
+// Space-join the printable MIME types into the string coffer expects.
+static char *sdl3_join_mimes(const char *const *types, size_t count)
 {
-    (void)self;
-    if (primary) {
-        char *text = SDL_GetPrimarySelectionText();
-        if (!text)
-            return NULL;
-        bool has_text = text[0] != '\0';
-        SDL_free(text);
-        if (!has_text)
-            return NULL;
-        static const char list[] = "text/plain;charset=utf-8";
-        char *out = SDL_malloc(sizeof(list));
-        if (out)
-            memcpy(out, list, sizeof(list));
-        return out;
-    }
-
-    size_t count = 0;
-    char **types = SDL_GetClipboardMimeTypes(&count);
-    if (!types)
-        return NULL;
     char *out = NULL;
     size_t out_len = 0;
     for (size_t i = 0; i < count; i++) {
@@ -1841,7 +1886,6 @@ static char *sdl3_clipboard_mimes(PorttyBackend *self, bool primary)
         char *grown = SDL_realloc(out, need);
         if (!grown) {
             SDL_free(out);
-            SDL_free(types);
             return NULL;
         }
         out = grown;
@@ -1851,6 +1895,46 @@ static char *sdl3_clipboard_mimes(PorttyBackend *self, bool primary)
         out_len += tlen;
         out[out_len] = '\0';
     }
+    return out;
+}
+
+static char *sdl3_clipboard_mimes(PorttyBackend *self, bool primary)
+{
+    Sdl3BackendData *d = sdl3_data(self);
+    if (primary) {
+        char *text = SDL_GetPrimarySelectionText();
+        if (!text)
+            return NULL;
+        bool has_text = text[0] != '\0';
+        SDL_free(text);
+        if (!has_text)
+            return NULL;
+        static const char list[] = "text/plain;charset=utf-8";
+        char *out = SDL_malloc(sizeof(list));
+        if (out)
+            memcpy(out, list, sizeof(list));
+        return out;
+    }
+
+    if (d && d->native && native_input_clipboard_available(d->native)) {
+        size_t count = native_input_clipboard_mime_count(d->native);
+        if (count == 0)
+            return NULL;
+        const char **types = SDL_malloc(count * sizeof(*types));
+        if (!types)
+            return NULL;
+        for (size_t i = 0; i < count; i++)
+            types[i] = native_input_clipboard_mime_at(d->native, i);
+        char *out = sdl3_join_mimes(types, count);
+        SDL_free(types);
+        return out;
+    }
+
+    size_t count = 0;
+    char **types = SDL_GetClipboardMimeTypes(&count);
+    if (!types)
+        return NULL;
+    char *out = sdl3_join_mimes((const char *const *)types, count);
     SDL_free(types);
     return out;
 }
@@ -1858,7 +1942,7 @@ static char *sdl3_clipboard_mimes(PorttyBackend *self, bool primary)
 static void *sdl3_clipboard_data(PorttyBackend *self, const char *mime,
                                  bool primary, size_t *len)
 {
-    (void)self;
+    Sdl3BackendData *d = sdl3_data(self);
     if (!mime || !len)
         return NULL;
     *len = 0;
@@ -1882,6 +1966,20 @@ static void *sdl3_clipboard_data(PorttyBackend *self, const char *mime,
         }
         *len = n;
         return text;
+    }
+    if (d && d->native && !SDL_HasClipboardData(mime) &&
+        native_input_clipboard_has_mime(d->native, mime)) {
+        size_t n = 0;
+        void *data = native_input_clipboard_read(d->native, mime, &n);
+        if (!data)
+            return NULL;
+        if (n > CLIPBOARD_MAX_BYTES) {
+            vlog("clipboard read: %s (%zu bytes) exceeds 16 MiB\n", mime, n);
+            SDL_free(data);
+            return NULL;
+        }
+        *len = n;
+        return data;
     }
     size_t n = 0;
     void *data = SDL_GetClipboardData(mime, &n);

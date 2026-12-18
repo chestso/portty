@@ -96,6 +96,7 @@ PORTTY_COMMON_LDADD = $(FREETYPE_LIBS) $(HARFBUZZ_LIBS) \
 portty_SOURCES = main.c $(PORTTY_COMMON_SRC) \
     backend_sdl3.c rend_sdl3.c rend_sdl3_atlas.c \
     rend_sdl3_shader.c rend_sdl3_upload.c \
+    uri_list.c \
     $(NATIVE_INPUT_SOURCE) native_input.h
 portty_CFLAGS = $(PORTTY_COMMON_CFLAGS) $(SDL3_CFLAGS) \
     -DPORTTY_DATADIR='"$(datadir)"' -Wall -Wextra
@@ -151,6 +152,7 @@ EXTRA_DIST = native_input_wayland.c native_input_none.c \
     rend_common.h rend_sdl3_atlas.h rend_sdl3.h rend_sdl3_shader.h \
     rend_sdl3_upload.h \
     shell_quote.h \
+    uri_list.h \
     clip_policy.h \
     term_cfr.h term.h term_colors.h timer.h \
     portty_panel.h
