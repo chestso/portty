@@ -961,6 +961,87 @@ static void test_paste_text_when_policy_off_and_mode_on(void)
     free(term);
 }
 
+/* An empty clipboard with an image advertised is an image-only paste:
+ * the child receives an empty bracketed paste (no text), not nothing.
+ * Non-image empty clipboards stay silent, and bracketed paste off stays
+ * silent too. */
+static void test_paste_empty_paste_for_image_clipboard(void)
+{
+    reset_state();
+    clear_emit();
+    clear_pty_write();
+    snprintf(g_state.clipboard_mimes_list,
+             sizeof(g_state.clipboard_mimes_list), "%s", "image/png");
+    TerminalBackend *term = create_emit_term();
+    static int fake_pty_storage;
+    PorttyApp app = {
+        .term = term,
+        .backend = &g_stub_backend,
+        .pty = (PtyContext *)&fake_pty_storage,
+    };
+    feed_str(term, "\x1b[?2004h");
+    ASSERT_TRUE(terminal_get_mode(term, CFR_MODE_BRACKETED_PASTE));
+
+    portty_app_paste_clipboard(&app);
+    ASSERT_STR_EQ(g_emit_buf, "\x1b[200~\x1b[201~");
+    ASSERT_EQ(g_pty_write_len, (size_t)0);
+    ASSERT_EQ(g_state.clipboard_mimes_calls, 1);
+
+    /* The empty paste releases an active selection's PTY pause. */
+    terminal_process_input(term, "sel text\r\n", 10);
+    terminal_selection_start(term, 0, 0, TERM_SELECT_WORD);
+    ASSERT_TRUE(terminal_selection_active(term));
+    app.selection_paused = true;
+    g_state.resume_called = false;
+    clear_emit();
+    clear_pty_write();
+    portty_app_paste_clipboard(&app);
+    ASSERT_STR_EQ(g_emit_buf, "\x1b[200~\x1b[201~");
+    ASSERT_TRUE(g_state.resume_called);
+
+    /* Bracketed paste off: nothing may be written. */
+    reset_state();
+    clear_emit();
+    clear_pty_write();
+    snprintf(g_state.clipboard_mimes_list,
+             sizeof(g_state.clipboard_mimes_list), "%s", "image/png");
+    TerminalBackend *plain_term = create_emit_term();
+    PorttyApp plain_app = {
+        .term = plain_term,
+        .backend = &g_stub_backend,
+        .pty = (PtyContext *)&fake_pty_storage,
+    };
+    portty_app_paste_clipboard(&plain_app);
+    ASSERT_STR_EQ(g_emit_buf, "");
+    ASSERT_EQ(g_pty_write_len, (size_t)0);
+
+    /* An empty clipboard advertising no image (or a non-image type) emits
+     * nothing. */
+    reset_state();
+    clear_emit();
+    clear_pty_write();
+    snprintf(g_state.clipboard_mimes_list,
+             sizeof(g_state.clipboard_mimes_list), "%s",
+             "text/plain;charset=utf-8 application/octet-stream");
+    TerminalBackend *other_term = create_emit_term();
+    PorttyApp other_app = {
+        .term = other_term,
+        .backend = &g_stub_backend,
+        .pty = (PtyContext *)&fake_pty_storage,
+    };
+    feed_str(other_term, "\x1b[?2004h");
+    portty_app_paste_clipboard(&other_app);
+    ASSERT_STR_EQ(g_emit_buf, "");
+    ASSERT_EQ(g_pty_write_len, (size_t)0);
+
+    terminal_destroy(term);
+    free(term);
+    terminal_destroy(plain_term);
+    free(plain_term);
+    terminal_destroy(other_term);
+    free(other_term);
+}
+
 /* A dropped filename or clipboard payload carrying its own bracketed-paste
  * end marker must not split the paste: the ESC and other terminal controls
  * are stripped before the payload reaches the PTY, and the paste markers
@@ -2008,6 +2089,7 @@ int main(int argc, char *argv[])
     RUN_TEST(test_paste_event_when_mode_on);
     RUN_TEST(test_paste_text_when_mode_off);
     RUN_TEST(test_paste_text_when_policy_off_and_mode_on);
+    RUN_TEST(test_paste_empty_paste_for_image_clipboard);
     RUN_TEST(test_paste_payload_strips_terminal_controls);
     RUN_TEST(test_paste_event_failure_falls_back);
     RUN_TEST(test_cwd_change_forwards_dir);

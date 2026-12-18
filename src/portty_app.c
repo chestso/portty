@@ -174,6 +174,65 @@ void portty_app_install_clipboard_read(PorttyApp *app)
     terminal_set_clipboard_read(app->term, &ops);
 }
 
+static bool mime_list_has_image(const char *list)
+{
+    if (!list)
+        return false;
+    static const char prefix[] = "image/";
+    const char *p = list;
+    while (*p) {
+        while (*p == ' ' || *p == '\t')
+            p++;
+        const char *start = p;
+        while (*p && *p != ' ' && *p != '\t')
+            p++;
+        size_t len = (size_t)(p - start);
+        if (len > 6) {
+            size_t i = 0;
+            for (; i < 6; i++) {
+                char c = start[i];
+                if (c >= 'A' && c <= 'Z')
+                    c = (char)(c - 'A' + 'a');
+                if (c != prefix[i])
+                    break;
+            }
+            if (i == 6)
+                return true;
+        }
+    }
+    return false;
+}
+
+/* Whether the system clipboard advertises an image/* type. Queried only
+ * after the text read came back empty, so a uri-list or plain text type
+ * never reaches here. */
+static bool app_clipboard_has_image(PorttyApp *app)
+{
+    if (!app || !app->backend || !app->backend->clipboard_mimes)
+        return false;
+    char *mimes = app->backend->clipboard_mimes(app->backend, false);
+    bool has_image = mime_list_has_image(mimes);
+    if (mimes && app->backend->clipboard_release)
+        app->backend->clipboard_release(app->backend, mimes);
+    return has_image;
+}
+
+/* An empty bracketed paste tells a paste-aware child that a paste
+ * gesture happened with no text to deliver (an image-only clipboard).
+ * With bracketed paste off nothing is sent: only the markers signal an
+ * image attempt, and an unbracketed empty payload means nothing. */
+static void app_send_empty_paste(PorttyApp *app)
+{
+    if (!app || !app->term || !app->pty)
+        return;
+    if (!terminal_get_mode(app->term, CFR_MODE_BRACKETED_PASTE))
+        return;
+    if (terminal_selection_active(app->term))
+        app_release_selection_pause(app);
+    terminal_start_paste(app->term);
+    terminal_end_paste(app->term);
+}
+
 /* Paste the clipboard (Ctrl+Shift+V, middle click). Ignored while the
  * pager overlay is up: the pager is modal, and clipboard text must not
  * reach the shell behind it. */
@@ -199,6 +258,8 @@ void portty_app_paste_clipboard(PorttyApp *app)
             app_send_paste(app, paste, plen);
             free(paste);
         }
+    } else if (app_clipboard_has_image(app)) {
+        app_send_empty_paste(app);
     }
     app->backend->clipboard_free(app->backend, clipboard);
 }

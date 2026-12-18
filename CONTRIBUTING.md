@@ -125,58 +125,58 @@ cd build && make check
 
 `TESTS = $(check_PROGRAMS)` plus the shell tests, so a new C test is in the suite as soon as it is in `check_PROGRAMS`. Run one test directly for verbose output: `./build/tests/test_atlas -v`.
 
-| Test                      | What it covers                                                                                                 |
-| ------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| `test_term_cfr`           | Terminal backend bridging to coffer                                                                            |
-| `test_altscreen_mouse`    | Altscreen + mouse-tracking mode state                                                                          |
-| `test_selection_extend`   | Shift+Click selection extension                                                                                |
-| `test_selection_scroll`   | Selection scroll adjustment and damage-aware clearing                                                          |
-| `test_osc52`              | OSC 52 clipboard set sequences                                                                                 |
-| `test_sixel`              | Sixel image end-to-end through host bridge                                                                     |
-| `test_kitty`              | Kitty graphics end-to-end through the portty bridge (pixels, placements, z-index)                              |
-| `test_osc1337`            | iTerm2 inline image end-to-end through the portty bridge                                                       |
-| `test_lottie`             | Lottie animation end-to-end through host bridge (APC load/pause/play/seek/delete/place/tick/clear)             |
-| `test_lottie_cache`       | Lottie cache logic (pure C, no GPU dependency)                                                                 |
-| `test_lottie_raster`      | ThorVG CPU rasterization: frames, sink buffers, seek, resize, invalid JSON, teardown                           |
-| `test_dump`               | Terminal state dump (JSON) serializer                                                                          |
-| `test_conf`               | Config parser: fonts, geometry, hinting, booleans                                                              |
-| `test_diag`               | Diagnostics report generation                                                                                  |
-| `test_panel`              | Panel state management                                                                                         |
-| `test_link_hint`          | Link hint panel positioning                                                                                    |
-| `test_path_compat`        | MSYS2/Unix → Windows path conversion                                                                           |
-| `test_clip_policy`        | Clipboard read consent policy: modes, OTP issue/revoke/consume, TTL, constant-time compare, OS RNG smoke       |
-| `test_clipboard_deferred` | Deferred-clipboard-free linked list logic                                                                      |
-| `test_paste_normalize`    | Clipboard line-ending normalization                                                                            |
-| `test_paste_sanitize`     | Terminal-control stripping of pasted and dropped payloads                                                      |
-| `test_shell_quote`        | Shell quoting of dropped file paths (POSIX + Windows styles, join)                                             |
-| `test_uri_list`           | text/uri-list parsing for dropped file paths (local file URIs, comments, escapes)                              |
-| `test_scroll`             | Mouse-wheel scroll logic (sub-tick accumulation)                                                               |
-| `test_boxdraw`            | Procedural box-drawing alignment and coverage-mask ink (CPU pixel buffer)                                      |
-| `test_cursor_render`      | Cursor-only render regression test                                                                             |
-| `test_rend_common`        | Shared GPU-agnostic renderer helpers                                                                           |
-| `test_vs15_routing`       | VS15 emoji routing regression test                                                                             |
-| `test_atlas`              | Texture atlas: insert/lookup, shelf packing, eviction (SDL3 backend only)                                      |
-| `test_timer`              | Event-driven timer manager against a fake scheduler (epochs, stale events, deadline grid)                      |
-| `test_frame_pacer`        | Frame pacer against a simulated display (cadence at 24/30/60 fps, 59.96/144 Hz, stalls, modes)                 |
-| `test_pace_trace`         | Pace trace line format and file round-trip                                                                     |
-| `test_portty_app`         | PorttyApp terminal callbacks                                                                                   |
-| `test_debug_script`       | Script parser                                                                                                  |
-| `test_version`            | `portty_version.h` fields against the version string                                                           |
-| `test_dpi_scale`          | DPI scale calculations                                                                                         |
-| `test_content_scale`      | Content scale calculations                                                                                     |
-| `test_mouse_scale`        | Mouse coordinates use window_scale while cells use content_scale (regression for `--dpi-scale`)                |
-| `test_pty_pause`          | PTY pause/resume during selection (POSIX only)                                                                 |
-| `test_pty_winsize`        | TIOCGWINSZ pixel report: device pixels, 0 = unreported (POSIX, real PTY)                                       |
-| `test_pty_reap`           | SIGCHLD reaping of non-PTY children (POSIX, real forks)                                                        |
-| `test_pty_sigdefault`     | Child starts with default SIGPIPE/SIGXFSZ, not the terminal's ignore (POSIX, real PTY)                         |
-| `test-drop.sh`            | End-to-end file/text drop: delivery, multi-file join, quoting boundary (skipped on Windows)                    |
-| `test-clipboard-seam.sh`  | End-to-end clipboard test seam: set/clear/image and paste delivery at a prompt (skipped on Windows)            |
-| `test-clipboard-read.sh`  | End-to-end OSC 5522 clipboard reads: paste events, OTP, off/always policies, 8 MiB stress (skipped on Windows) |
-| `test-image-downscale.sh` | Inline image minification is area-filtered, not a bare sampler tap (end-to-end, skipped on Windows)            |
-| `test-lottie-render.sh`   | Lottie raster extent and color, and the display migration (end-to-end, skipped on Windows)                     |
-| `test-lottie-arcade.sh`   | The Lottie arcade renders its arena and its text HUD inside portty (end-to-end, skipped on Windows)            |
-| `test-pace-report.sh`     | `scripts/pace-report.sh` hold histogram on hand-built traces (skipped on Windows)                              |
-| `test-thai-clusters.sh`   | Thai cluster widths end to end, against the built binary (skipped on Windows)                                  |
+| Test                      | What it covers                                                                                                            |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `test_term_cfr`           | Terminal backend bridging to coffer                                                                                       |
+| `test_altscreen_mouse`    | Altscreen + mouse-tracking mode state                                                                                     |
+| `test_selection_extend`   | Shift+Click selection extension                                                                                           |
+| `test_selection_scroll`   | Selection scroll adjustment and damage-aware clearing                                                                     |
+| `test_osc52`              | OSC 52 clipboard set sequences                                                                                            |
+| `test_sixel`              | Sixel image end-to-end through host bridge                                                                                |
+| `test_kitty`              | Kitty graphics end-to-end through the portty bridge (pixels, placements, z-index)                                         |
+| `test_osc1337`            | iTerm2 inline image end-to-end through the portty bridge                                                                  |
+| `test_lottie`             | Lottie animation end-to-end through host bridge (APC load/pause/play/seek/delete/place/tick/clear)                        |
+| `test_lottie_cache`       | Lottie cache logic (pure C, no GPU dependency)                                                                            |
+| `test_lottie_raster`      | ThorVG CPU rasterization: frames, sink buffers, seek, resize, invalid JSON, teardown                                      |
+| `test_dump`               | Terminal state dump (JSON) serializer                                                                                     |
+| `test_conf`               | Config parser: fonts, geometry, hinting, booleans                                                                         |
+| `test_diag`               | Diagnostics report generation                                                                                             |
+| `test_panel`              | Panel state management                                                                                                    |
+| `test_link_hint`          | Link hint panel positioning                                                                                               |
+| `test_path_compat`        | MSYS2/Unix → Windows path conversion                                                                                      |
+| `test_clip_policy`        | Clipboard read consent policy: modes, OTP issue/revoke/consume, TTL, constant-time compare, OS RNG smoke                  |
+| `test_clipboard_deferred` | Deferred-clipboard-free linked list logic                                                                                 |
+| `test_paste_normalize`    | Clipboard line-ending normalization                                                                                       |
+| `test_paste_sanitize`     | Terminal-control stripping of pasted and dropped payloads                                                                 |
+| `test_shell_quote`        | Shell quoting of dropped file paths (POSIX + Windows styles, join)                                                        |
+| `test_uri_list`           | text/uri-list parsing for dropped file paths (local file URIs, comments, escapes)                                         |
+| `test_scroll`             | Mouse-wheel scroll logic (sub-tick accumulation)                                                                          |
+| `test_boxdraw`            | Procedural box-drawing alignment and coverage-mask ink (CPU pixel buffer)                                                 |
+| `test_cursor_render`      | Cursor-only render regression test                                                                                        |
+| `test_rend_common`        | Shared GPU-agnostic renderer helpers                                                                                      |
+| `test_vs15_routing`       | VS15 emoji routing regression test                                                                                        |
+| `test_atlas`              | Texture atlas: insert/lookup, shelf packing, eviction (SDL3 backend only)                                                 |
+| `test_timer`              | Event-driven timer manager against a fake scheduler (epochs, stale events, deadline grid)                                 |
+| `test_frame_pacer`        | Frame pacer against a simulated display (cadence at 24/30/60 fps, 59.96/144 Hz, stalls, modes)                            |
+| `test_pace_trace`         | Pace trace line format and file round-trip                                                                                |
+| `test_portty_app`         | PorttyApp terminal callbacks                                                                                              |
+| `test_debug_script`       | Script parser                                                                                                             |
+| `test_version`            | `portty_version.h` fields against the version string                                                                      |
+| `test_dpi_scale`          | DPI scale calculations                                                                                                    |
+| `test_content_scale`      | Content scale calculations                                                                                                |
+| `test_mouse_scale`        | Mouse coordinates use window_scale while cells use content_scale (regression for `--dpi-scale`)                           |
+| `test_pty_pause`          | PTY pause/resume during selection (POSIX only)                                                                            |
+| `test_pty_winsize`        | TIOCGWINSZ pixel report: device pixels, 0 = unreported (POSIX, real PTY)                                                  |
+| `test_pty_reap`           | SIGCHLD reaping of non-PTY children (POSIX, real forks)                                                                   |
+| `test_pty_sigdefault`     | Child starts with default SIGPIPE/SIGXFSZ, not the terminal's ignore (POSIX, real PTY)                                    |
+| `test-drop.sh`            | End-to-end file/text drop: delivery, multi-file join, quoting boundary (skipped on Windows)                               |
+| `test-clipboard-seam.sh`  | End-to-end clipboard test seam: set/clear/image, paste delivery and image-only empty bracketed paste (skipped on Windows) |
+| `test-clipboard-read.sh`  | End-to-end OSC 5522 clipboard reads: paste events, OTP, off/always policies, 8 MiB stress (skipped on Windows)            |
+| `test-image-downscale.sh` | Inline image minification is area-filtered, not a bare sampler tap (end-to-end, skipped on Windows)                       |
+| `test-lottie-render.sh`   | Lottie raster extent and color, and the display migration (end-to-end, skipped on Windows)                                |
+| `test-lottie-arcade.sh`   | The Lottie arcade renders its arena and its text HUD inside portty (end-to-end, skipped on Windows)                       |
+| `test-pace-report.sh`     | `scripts/pace-report.sh` hold histogram on hand-built traces (skipped on Windows)                                         |
+| `test-thai-clusters.sh`   | Thai cluster widths end to end, against the built binary (skipped on Windows)                                             |
 
 The framework is custom (not glib/gtest): `tests/test_helpers.h` provides `ASSERT_TRUE`, `ASSERT_EQ`, `ASSERT_STR_EQ`, `ASSERT_NULL`, `ASSERT_NOT_NULL`, `RUN_TEST()` and `TEST_SUMMARY()`; `tests/test_common.c` provides the `vlog` stub and `-v` parsing. Stubs (`tests/sdl_stubs.c`, `tests/term_stubs.c`) isolate a unit from SDL and terminal initialization. Tests compile the sources they exercise directly from `../src/`; a test that needs coffer links `$(COFFER_LIBS)` and includes `$(COFFER_CFLAGS)`.
 

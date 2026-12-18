@@ -2,8 +2,8 @@
 # Clipboard test seam: clipboard-set / clipboard-image / clipboard-clear
 # and the paste action through the debug script, against a real shell.
 # Proves text pastes at a prompt, a cleared clipboard pastes nothing, and
-# an image-only clipboard pastes no text (the text path reads the text
-# clipboard, which is empty; master P1 will flip that deliberately).
+# an image-only clipboard sends an empty bracketed paste to a child that
+# asked for bracketed paste.
 
 case "$(uname -s 2>/dev/null)" in
 MSYS* | MINGW* | CYGWIN*) exit 77 ;;
@@ -75,6 +75,27 @@ if grep -q "SDL_SetClipboardData failed" "$tmp/seam.log"; then
 	cat "$tmp/seam.log" >&2
 	fail=1
 fi
+
+# An image-only clipboard sends an empty bracketed paste to a child that
+# enabled bracketed paste: cat -v prints the marker pair (ESC rendered as
+# ^[) and nothing else arrives.
+cat >"$tmp/image-paste.sh" <<EOF
+sendln stty -icanon -echo min 1 time 0; cat -v
+wait 0.4
+emit \\e[?2004h
+clipboard-image $tmp/clip.png
+paste
+wait-for "^[[200~^[[201~" 10
+raw 03
+wait 0.2
+quit
+EOF
+SDL_VIDEODRIVER=dummy "$bin" -S "$tmp/image-paste.sh" -- "$shell_bin" --norc --noprofile \
+	>"$tmp/image-paste.log" 2>&1 || {
+	echo "FAIL: image-only empty paste run failed" >&2
+	cat "$tmp/image-paste.log" >&2
+	fail=1
+}
 
 [ $fail -eq 0 ] && echo "PASS"
 exit $fail

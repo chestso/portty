@@ -164,6 +164,8 @@ The paste keypress is the consent. portty issues the password only when you past
 
 OSC 52 read queries stay refused. Clipboard reads travel in-band through the terminal, so over SSH the paste key reads the clipboard of the machine you are sitting at (where the terminal runs), not the remote machine's — a job the external helper commands cannot do.
 
+When the clipboard holds no text but advertises an `image/*` type, the paste action sends an empty bracketed paste (`CSI 200~` immediately followed by `CSI 201~`) if the child enabled bracketed paste, so a TUI can tell that the clipboard holds an image; with bracketed paste off it sends nothing.
+
 ### Diagnostics Report
 
 `Ctrl+Shift+F6` opens a built-in diagnostics report — version/build, renderer + GPU/driver, font resolution, effective config, and session state — in an internal scrollable pager (not an external `$PAGER`), so its clickable OSC-8 "report issues" link works regardless of your pager. Permissively-licensed open-source GPU drivers (Mesa) are shown green.
