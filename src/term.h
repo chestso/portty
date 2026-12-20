@@ -39,6 +39,11 @@ typedef void (*TerminalClipboardSetFn)(const char *text, size_t len, void *user_
 // notification panel.
 typedef void (*TerminalBellFn)(void *user_data);
 
+// Callback fired when the application sets or resets synchronized output
+// (DECSET 2026), including a reset by terminal_sync_output_cancel(). It runs
+// while PTY output is being parsed.
+typedef void (*TerminalSyncOutputFn)(bool active, void *user_data);
+
 // Clipboard read hooks (OSC 5522 read side). The application owns the
 // clipboard data and the consent policy; the terminal wrapper forwards
 // these to the engine's four clipboard callbacks. A NULL function pointer
@@ -165,6 +170,10 @@ struct TerminalBackend
     // BEL hook. Application installs this to show its visual bell.
     TerminalBellFn bell_cb;
     void *bell_cb_data;
+
+    // Synchronized-output hook. The host holds its presents while it is set.
+    TerminalSyncOutputFn sync_output_cb;
+    void *sync_output_cb_data;
 
     // Path to the running executable (set by main.c after init). Used by
     // the OSC 7 / OSC 9;9 handlers on Windows to convert MSYS2/Unix paths
@@ -590,6 +599,11 @@ bool terminal_clipboard_paste_event(TerminalBackend *term, bool primary,
                                     const char *password);
 void terminal_set_cwd_callback(TerminalBackend *term, TerminalCwdFn cb, void *user_data);
 void terminal_set_bell_callback(TerminalBackend *term, TerminalBellFn cb, void *user_data);
+void terminal_set_sync_output_callback(TerminalBackend *term, TerminalSyncOutputFn cb,
+                                       void *user_data);
+/* End a synchronized-output hold the application never closed. The damage it
+ * accumulated is reported by the next flush. No-op when the mode is off. */
+void terminal_sync_output_cancel(TerminalBackend *term);
 
 // Row iterator over a terminal row. coffer stores UAX #11 + #29
 // cluster widths on the cell, so the iterator is now a plain

@@ -220,25 +220,40 @@ backlog is draining, presents are also spaced at least 12 ms apart
 `write()` larger than the PTY buffer arrives as a series of ~4 KiB reads, and
 the pause between two reads is scheduler latency, so a present that lands in it
 draws a half-painted frame and leaves the cursor wherever the partial paint
-stopped. DECSET 2026 is the protocol's answer (coffer withholds damage while it
-is set); for everything else `present_hold.c` (pure, no SDL, `test_present_hold`)
-decides when a dirty screen may present:
+stopped. The one boundary the protocol lets an application state is DECSET 2026
+(synchronized output; nacre brackets every paint with it); for everything else
+`present_hold.c` (pure, no SDL, `test_present_hold`) decides when a dirty screen
+may present:
 
 - output chunks less than 2 ms apart (`PTY_SETTLE_NS`) form a burst, and a
   present waits until the burst has been quiet that long;
 - a burst never holds a present more than 12 ms (`PRESENT_MAX_HOLD_NS`) from its
   first unpresented chunk, so a continuous stream still presents at ~80 fps;
 - while the flood guard is draining a backlog, presents are also
-  `PRESENT_FLOOD_GAP_NS` apart.
+  `PRESENT_FLOOD_GAP_NS` apart;
+- while the application holds synchronized output nothing presents, whatever
+  else asks for a redraw (a blink tick, hover, a panel). coffer withholds the
+  damage too, but a present forced by something else redraws from live state,
+  and the hold is the one place that says "never present mid-frame". The end
+  marker is the application's own boundary: the frame presents at once, with no
+  settle window.
 
-The loop reports each parsed chunk (`phold_output`) and each present
-(`phold_presented`), and the render step presents only when `phold_release_ns()`
-has passed. A held frame arms the single `present_timer` for that deadline; the
-timer carries no decision, the render step asks the hold again when it fires. A
-pending capture bypasses the hold, and paced (animation) mode presents on the
-display's refresh instead. Debug it with `PORTTY_PACE_TRACE`: one line per
-present, so a present in the middle of an application write shows as two
-presents for one write.
+A program that holds synchronized output and never ends the frame would freeze
+the screen, so the hold is cut off after `PRESENT_SYNC_TIMEOUT_NS` (1 s):
+`phold_sync_expired()` makes the render step call
+`terminal_sync_output_cancel()`, and the end it reports is the boundary. A child
+exit cancels the hold the same way when a script is waiting on it, so a capture
+after `await-exit` shows what the program drew.
+
+The loop reports each parsed chunk (`phold_output`), each present
+(`phold_presented`) and each change of the mode (`terminal_set_sync_output_callback`
+to `phold_set_sync`), and the render step presents only when `phold_release_ns()`
+has passed. A held frame, or a synchronized-output hold, arms the single
+`present_timer` for that deadline; the timer carries no decision, the render
+step asks the hold again when it fires. A pending capture bypasses the hold, and
+paced (animation) mode presents on the display's refresh instead. Debug it with
+`PORTTY_PACE_TRACE`: one line per present, flushed as it is written, so a present
+in the middle of an application write shows as two presents for one write.
 
 **Redraw model.** Rendering happens only when something changed. coffer
 accumulates damage; the loop folds it into one dirty flag with

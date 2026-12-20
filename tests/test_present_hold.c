@@ -16,6 +16,7 @@ static PresentHold make(void)
         .settle_ns = 2 * MS,
         .max_hold_ns = 12 * MS,
         .flood_interval_ns = 12 * MS,
+        .sync_timeout_ns = 1000 * MS,
     };
     PresentHold g;
     phold_init(&g, &cfg);
@@ -117,6 +118,82 @@ static void test_flooding_and_settling_both_apply(void)
     ASSERT_EQ(phold_release_ns(&g), 113 * MS + 500000); /* settle is later */
 }
 
+/* While the application holds synchronized output nothing presents, however
+ * long the output has been quiet. */
+static void test_sync_holds_the_present_until_it_expires(void)
+{
+    PresentHold g = make();
+    phold_set_sync(&g, true, 100 * MS);
+    phold_output(&g, 100 * MS);
+    ASSERT_FALSE(may_present(&g, 150 * MS)); /* well past the settle window */
+    ASSERT_FALSE(may_present(&g, 1099 * MS));
+    ASSERT_FALSE(phold_sync_expired(&g, 1099 * MS));
+    ASSERT_EQ(phold_release_ns(&g), 1100 * MS);
+    ASSERT_TRUE(phold_sync_expired(&g, 1100 * MS));
+}
+
+/* The end marker is the application's frame boundary: present at once, even
+ * inside the settle window that would otherwise hold the chunk. */
+static void test_sync_end_presents_at_once(void)
+{
+    PresentHold g = make();
+    phold_set_sync(&g, true, 100 * MS);
+    phold_output(&g, 120 * MS);
+    phold_set_sync(&g, false, 120 * MS);
+    phold_output(&g, 120 * MS); /* the chunk that carried the end marker */
+    ASSERT_TRUE(may_present(&g, 120 * MS));
+    ASSERT_FALSE(phold_sync_expired(&g, 5000 * MS));
+}
+
+/* A whole frame inside one chunk never shows a hold, but its end is still a
+ * boundary. */
+static void test_sync_inside_one_chunk_still_ends_at_a_boundary(void)
+{
+    PresentHold g = make();
+    phold_set_sync(&g, true, 100 * MS);
+    phold_set_sync(&g, false, 100 * MS);
+    phold_output(&g, 100 * MS);
+    ASSERT_TRUE(may_present(&g, 100 * MS));
+}
+
+/* The boundary belongs to the frame it ended: plain output that follows
+ * after a quiet spell settles as usual. */
+static void test_sync_boundary_does_not_outlive_its_frame(void)
+{
+    PresentHold g = make();
+    phold_set_sync(&g, true, 100 * MS);
+    phold_set_sync(&g, false, 100 * MS);
+    phold_output(&g, 100 * MS);
+    /* Nothing was drawn, so no present cleared it. */
+    phold_output(&g, 300 * MS);
+    ASSERT_FALSE(may_present(&g, 300 * MS));
+    ASSERT_EQ(phold_release_ns(&g), 302 * MS);
+}
+
+/* A present clears the boundary the same way. */
+static void test_sync_boundary_clears_on_present(void)
+{
+    PresentHold g = make();
+    phold_set_sync(&g, true, 100 * MS);
+    phold_set_sync(&g, false, 101 * MS);
+    phold_presented(&g, 101 * MS);
+    phold_output(&g, 101 * MS + 500000);
+    ASSERT_EQ(phold_release_ns(&g), 103 * MS + 500000);
+}
+
+/* Synchronized output outranks flood spacing: no present while held. */
+static void test_sync_wins_over_flooding(void)
+{
+    PresentHold g = make();
+    phold_presented(&g, 100 * MS);
+    phold_set_flooding(&g, true);
+    phold_set_sync(&g, true, 101 * MS);
+    ASSERT_FALSE(may_present(&g, 500 * MS));
+    phold_set_sync(&g, false, 600 * MS);
+    phold_output(&g, 600 * MS);
+    ASSERT_TRUE(may_present(&g, 600 * MS)); /* spacing long since over */
+}
+
 int main(int argc, char *argv[])
 {
     test_parse_args(argc, argv);
@@ -130,6 +207,12 @@ int main(int argc, char *argv[])
     RUN_TEST(test_an_unpresented_burst_does_not_age_the_next_one);
     RUN_TEST(test_flooding_spaces_presents);
     RUN_TEST(test_flooding_and_settling_both_apply);
+    RUN_TEST(test_sync_holds_the_present_until_it_expires);
+    RUN_TEST(test_sync_end_presents_at_once);
+    RUN_TEST(test_sync_inside_one_chunk_still_ends_at_a_boundary);
+    RUN_TEST(test_sync_boundary_does_not_outlive_its_frame);
+    RUN_TEST(test_sync_boundary_clears_on_present);
+    RUN_TEST(test_sync_wins_over_flooding);
 
     TEST_SUMMARY();
 }

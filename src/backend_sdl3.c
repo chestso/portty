@@ -96,10 +96,13 @@ enum PorttyTimerCode
 // frame. A present waits for PTY output to go quiet for PTY_SETTLE_NS, but
 // never longer than PRESENT_MAX_HOLD_NS from the first unpresented chunk,
 // and while a backlog drains presents are PRESENT_FLOOD_GAP_NS apart
-// (<= ~80 fps).
-#define PTY_SETTLE_NS        2000000ULL  /* 2 ms of quiet ends a burst */
-#define PRESENT_MAX_HOLD_NS  12000000ULL /* longest a burst holds a frame */
-#define PRESENT_FLOOD_GAP_NS 12000000ULL /* spacing while draining */
+// (<= ~80 fps). While the application holds synchronized output (DECSET
+// 2026) nothing presents until it ends the frame; a program that never does
+// is cut off after PRESENT_SYNC_TIMEOUT_NS.
+#define PTY_SETTLE_NS           2000000ULL    /* 2 ms of quiet ends a burst */
+#define PRESENT_MAX_HOLD_NS     12000000ULL   /* longest a burst holds a frame */
+#define PRESENT_FLOOD_GAP_NS    12000000ULL   /* spacing while draining */
+#define PRESENT_SYNC_TIMEOUT_NS 1000000000ULL /* longest synchronized-output hold */
 
 // PTY data event payload
 typedef struct
@@ -1283,6 +1286,14 @@ static void sdl3_cancel_timer(Sdl3BackendData *d, TimerId *id)
     }
 }
 
+// coffer set or reset synchronized output (while parsing PTY output, or from
+// terminal_sync_output_cancel()).
+static void sdl3_sync_output_changed(bool active, void *user)
+{
+    Sdl3BackendData *d = user;
+    phold_set_sync(&d->phold, active, SDL_GetTicksNS());
+}
+
 // Aim the one present timer at `at_ns` (SDL ticks), or cancel it when 0. It
 // carries no decision: when it fires, the render step asks the hold again.
 static void sdl3_present_wake(Sdl3BackendData *d, Uint64 at_ns)
@@ -1430,7 +1441,9 @@ static bool sdl3_init(PorttyBackend *self, PorttyApp *app,
                               .settle_ns = PTY_SETTLE_NS,
                               .max_hold_ns = PRESENT_MAX_HOLD_NS,
                               .flood_interval_ns = PRESENT_FLOOD_GAP_NS,
+                              .sync_timeout_ns = PRESENT_SYNC_TIMEOUT_NS,
                           });
+    terminal_set_sync_output_callback(d->term, sdl3_sync_output_changed, d);
     d->record_timer = TIMER_INVALID;
     d->cursor_blink_visible = true;
     d->has_focus = true;
@@ -3139,6 +3152,9 @@ static void sdl3_handle_timer(PorttyBackend *self, Sdl3BackendData *d,
 static void sdl3_pty_gone(Sdl3BackendData *d)
 {
     if (d->script && !d->script_done) {
+        // A script that resumes after the exit sees what the program drew,
+        // including a frame it left open.
+        terminal_sync_output_cancel(d->term);
         d->child_gone = true;
         sdl3_post_wake();
         return;
@@ -4013,6 +4029,10 @@ static int sdl3_run(PorttyBackend *self)
 
         // === 3. Render (only blocking call during active rendering) ===
         phold_set_flooding(&d->phold, d->flood_paused);
+        // A program that never ends its synchronized-output frame is cut off;
+        // the end this reports releases the frame (see present_hold.h).
+        if (phold_sync_expired(&d->phold, SDL_GetTicksNS()))
+            terminal_sync_output_cancel(term);
         terminal_flush_damage(term);
         /* Apply grid-content damage to the renderer's cached grid layer.
          * coffer reports image/animation damage on a separate channel that
@@ -4063,8 +4083,9 @@ static int sdl3_run(PorttyBackend *self)
             Uint64 now_ns = SDL_GetTicksNS();
             Uint64 release_ns = phold_release_ns(&d->phold);
             Uint64 wake_ns = 0;
-            if (!(d->pacing && pacer_mode(&d->pacer) != PACER_FREE) &&
-                terminal_needs_redraw(term) && release_ns > now_ns)
+            bool frame_waiting = !(d->pacing && pacer_mode(&d->pacer) != PACER_FREE) &&
+                                 terminal_needs_redraw(term);
+            if ((frame_waiting || phold_syncing(&d->phold)) && release_ns > now_ns)
                 wake_ns = release_ns;
             else if (d->flood_paused)
                 wake_ns = release_ns > now_ns ? release_ns : now_ns + 100000ULL;

@@ -553,6 +553,22 @@ void terminal_set_bell_callback(TerminalBackend *term, TerminalBellFn cb,
     term->bell_cb_data = user_data;
 }
 
+void terminal_set_sync_output_callback(TerminalBackend *term,
+                                       TerminalSyncOutputFn cb, void *user_data)
+{
+    if (!term)
+        return;
+    term->sync_output_cb = cb;
+    term->sync_output_cb_data = user_data;
+}
+
+void terminal_sync_output_cancel(TerminalBackend *term)
+{
+    CfrTerm *vt = get_cfr(term);
+    if (vt)
+        cfr_sync_output_cancel(vt);
+}
+
 void terminal_selection_start(TerminalBackend *term, int row, int col, TerminalSelectMode mode)
 {
     CfrTerm *vt = get_cfr(term);

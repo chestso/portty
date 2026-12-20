@@ -28,7 +28,13 @@
  *   - a burst never holds a present longer than `max_hold_ns` from its first
  *     unpresented chunk, so a continuous stream still produces frames;
  *   - while the host is draining a backlog (flooding), presents are also at
- *     least `flood_interval_ns` apart.
+ *     least `flood_interval_ns` apart;
+ *   - while the application holds synchronized output (DECSET 2026) nothing
+ *     presents: the application said where its frame ends. Its end marker is
+ *     that boundary, so the frame presents at once, with no settle window. A
+ *     program that never sends the end marker is cut off after
+ *     `sync_timeout_ns`: phold_sync_expired() tells the host to cancel the
+ *     mode, and the end it then reports is the boundary.
  *
  * Everything is a decision, not an action: the hold reads no clock, owns no
  * timer and links no SDL. The host reports events with a timestamp and asks
@@ -42,13 +48,17 @@ typedef struct
     uint64_t settle_ns;         /* quiet time that ends a burst */
     uint64_t max_hold_ns;       /* longest a burst may delay a present */
     uint64_t flood_interval_ns; /* minimum present spacing while flooding */
+    uint64_t sync_timeout_ns;   /* longest a synchronized-output hold may last */
 } PresentHoldConfig;
 
 typedef struct
 {
     PresentHoldConfig cfg;
-    bool pending;            /* output seen since the last present */
-    bool flooding;           /* the host is draining a backlog */
+    bool pending;  /* output seen since the last present */
+    bool flooding; /* the host is draining a backlog */
+    bool syncing;  /* the application holds synchronized output */
+    bool boundary; /* the unpresented output ends at a frame boundary */
+    uint64_t sync_start_ns;
     uint64_t burst_start_ns; /* first unpresented chunk of the current burst */
     uint64_t last_output_ns;
     uint64_t last_present_ns;
@@ -65,8 +75,19 @@ void phold_presented(PresentHold *g, uint64_t now_ns);
 /* The host entered or left backlog draining. */
 void phold_set_flooding(PresentHold *g, bool flooding);
 
+/* Synchronized output began (active) or ended at `now_ns`. */
+void phold_set_sync(PresentHold *g, bool active, uint64_t now_ns);
+
+/* True while the application holds synchronized output. */
+bool phold_syncing(const PresentHold *g);
+
+/* True when a synchronized-output hold has outlasted `sync_timeout_ns`. The
+ * host cancels the mode and reports its end through phold_set_sync(). */
+bool phold_sync_expired(const PresentHold *g, uint64_t now_ns);
+
 /* Earliest time a dirty screen may be presented. A value at or before the
- * caller's "now" means present immediately. */
+ * caller's "now" means present immediately. During a synchronized-output
+ * hold it is the time the hold expires. */
 uint64_t phold_release_ns(const PresentHold *g);
 
 #endif /* PRESENT_HOLD_H */

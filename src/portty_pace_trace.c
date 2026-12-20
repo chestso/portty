@@ -67,6 +67,7 @@ void pace_trace_record(const PaceTraceRec *rec)
     if (pace_trace_format(line, sizeof(line), rec) > 0) {
         fputs(line, g_trace);
         fputc('\n', g_trace);
+        fflush(g_trace); /* a reader that follows the run sees each present */
     }
 }
 

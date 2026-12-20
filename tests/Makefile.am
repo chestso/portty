@@ -11,7 +11,7 @@ TEST_CFLAGS = -I$(top_srcdir)/src $(COFFER_CFLAGS) -Wall -Wextra
 TERM_SOURCES = ../src/term.c ../src/term_cfr.c ../src/base64.c \
     ../src/path_compat.c ../src/heap_harden.c ../src/portty_bug.c
 
-EXTRA_DIST = test_helpers.h font_stubs.c test-pace-report.sh test-thai-clusters.sh test-lottie-render.sh test-lottie-arcade.sh test-sdl-key.sh test-drop.sh test-image-downscale.sh test-clipboard-seam.sh test-clipboard-read.sh
+EXTRA_DIST = test_helpers.h font_stubs.c test-pace-report.sh test-pty-sync.sh test-thai-clusters.sh test-lottie-render.sh test-lottie-arcade.sh test-sdl-key.sh test-drop.sh test-image-downscale.sh test-clipboard-seam.sh test-clipboard-read.sh
 
 # The Thai-cluster regression test drives the built portty binary.
 AM_TESTS_ENVIRONMENT = PORTTY_BIN='$(abs_top_builddir)/src/portty' PORTTY_LOTTIE='$(HAVE_THORVG)'
@@ -290,6 +290,7 @@ TESTS += test-lottie-arcade.sh
 # tree (srcdir) and is skipped on Windows, where there is no awk by default.
 if !HOST_WINDOWS
 TESTS += test-pace-report.sh
+TESTS += test-pty-sync.sh
 TESTS += test-thai-clusters.sh
 TESTS += test-lottie-render.sh
 TESTS += test-sdl-key.sh

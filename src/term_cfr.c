@@ -326,6 +326,10 @@ static void cb_set_mode(CfrMode mode, bool on, void *user)
     case CFR_MODE_ALTSCREEN:
         d->altscreen = on;
         break;
+    case CFR_MODE_SYNC_OUTPUT:
+        if (d->term && d->term->sync_output_cb)
+            d->term->sync_output_cb(on, d->term->sync_output_cb_data);
+        break;
     case CFR_MODE_MOUSE_X10:
     case CFR_MODE_MOUSE_BTN_EVENT:
     case CFR_MODE_MOUSE_DRAG:
