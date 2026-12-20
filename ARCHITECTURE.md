@@ -58,6 +58,7 @@ but post events to the main thread.
 | Platform + loop    | `backend_sdl3.c` (window, event loop, timers glue, pacing, debug-script hooks)                  |
 | Timers             | `timer.c` (pure slot table, no SDL)                                                             |
 | Animation pacing   | `frame_pacer.c` (pure, no SDL), `portty_pace_trace.c`                                           |
+| Present timing     | `present_hold.c` (pure, no SDL: when a dirty screen may present)                                |
 | Terminal bridge    | `term.c`, `term_cfr.c` (the `TerminalBackend` interface and its coffer binding)                 |
 | Embedded terminals | `embedded_term.c` (a PTY-less coffer terminal: pager overlay, panel content)                    |
 | Rendering          | `rend_sdl3.c`, `rend_sdl3_atlas.c`, `rend_common.c`, `rend_boxdraw.c`, `shaders/`               |
@@ -212,9 +213,32 @@ Events that matter:
 would otherwise starve input and timers. One pass may spend at most 25 ms
 (`PTY_FLOOD_PARSE_NS`) parsing; then the reader is paused so the child blocks on
 the PTY buffer, the pass ends, and input and timers get serviced. While a
-backlog is draining, presents are coalesced to at most one per 12 ms
-(`FLOOD_RENDER_MIN_NS`); a one-shot timer forces the final frame out when the
-backlog is gone.
+backlog is draining, presents are also spaced at least 12 ms apart
+(`PRESENT_FLOOD_GAP_NS`).
+
+**Present hold.** A terminal cannot see where an application's write ends. A
+`write()` larger than the PTY buffer arrives as a series of ~4 KiB reads, and
+the pause between two reads is scheduler latency, so a present that lands in it
+draws a half-painted frame and leaves the cursor wherever the partial paint
+stopped. DECSET 2026 is the protocol's answer (coffer withholds damage while it
+is set); for everything else `present_hold.c` (pure, no SDL, `test_present_hold`)
+decides when a dirty screen may present:
+
+- output chunks less than 2 ms apart (`PTY_SETTLE_NS`) form a burst, and a
+  present waits until the burst has been quiet that long;
+- a burst never holds a present more than 12 ms (`PRESENT_MAX_HOLD_NS`) from its
+  first unpresented chunk, so a continuous stream still presents at ~80 fps;
+- while the flood guard is draining a backlog, presents are also
+  `PRESENT_FLOOD_GAP_NS` apart.
+
+The loop reports each parsed chunk (`phold_output`) and each present
+(`phold_presented`), and the render step presents only when `phold_release_ns()`
+has passed. A held frame arms the single `present_timer` for that deadline; the
+timer carries no decision, the render step asks the hold again when it fires. A
+pending capture bypasses the hold, and paced (animation) mode presents on the
+display's refresh instead. Debug it with `PORTTY_PACE_TRACE`: one line per
+present, so a present in the middle of an application write shows as two
+presents for one write.
 
 **Redraw model.** Rendering happens only when something changed. coffer
 accumulates damage; the loop folds it into one dirty flag with
@@ -227,7 +251,7 @@ An idle terminal does no rendering work and no wakeups beyond the cursor blink.
 Every deadline in the backend is an SDL timer that posts an event. Nothing
 counts time down, and nothing polls a clock to decide whether a timer is due.
 The users are: cursor blink, autoscroll while dragging a selection, the record
-tick, the resize-overlay and status-message hides, the flood-hold release, the
+tick, the resize-overlay and status-message hides, the present-hold wake, the
 script `wait` deadline, and the free-running animation frame tick.
 
 `timer.c` is a slot table (`TIMER_MAX` slots) owned by the main thread. It does
@@ -742,6 +766,7 @@ on purpose:
 | ------------------------ | ---------------------------------- | -------------------------------------------------- |
 | `timer.c`                | `test_timer`                       | epochs, stale events, one-shots, the deadline grid |
 | `frame_pacer.c`          | `test_frame_pacer`                 | cadence against a simulated display, modes, stalls |
+| `present_hold.c`         | `test_present_hold`                | settle window, cap, flood spacing, burst restarts  |
 | `portty_pace_trace.c`    | `test_pace_trace`                  | trace format and file round trip                   |
 | `scripts/pace-report.sh` | `test-pace-report.sh`              | the hold histogram on hand-built traces            |
 | Lottie bridge            | `test_lottie`, `test_lottie_cache` | APC to placements; sampling by presentation time   |

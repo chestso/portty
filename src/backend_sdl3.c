@@ -16,6 +16,7 @@
 #include "native_input.h"
 #include "display_info.h"
 #include "frame_pacer.h"
+#include "present_hold.h"
 #include "os_compat.h"
 #include "pager.h"
 #include "path_compat.h"
@@ -80,17 +81,25 @@ enum PorttyTimerCode
     TCODE_RECORD,
     TCODE_OVERLAY_HIDE, // hide the resize geometry overlay
     TCODE_NOTIFY_HIDE,  // hide the notification panel
-    TCODE_FLOOD_HOLD,   // a coalesced frame may present now
+    TCODE_PRESENT_WAKE, // the present hold opens: a held frame may present
     TCODE_SCRIPT_WAKE,  // a script wait deadline passed
 };
 
 // Output-flood guard (see the EVENT_PTY_DATA handler): how much wall time
 // one event-loop pass may spend parsing PTY output before the reader is
-// paused and the pass ends, and how long between presented frames while a
-// backlog is still draining. Bounded passes keep input, timers and the
+// paused and the pass ends. Bounded passes keep input, timers and the
 // script engine serviced during sustained child output.
-#define PTY_FLOOD_PARSE_NS  25000000ULL /* 25 ms of parsing per pass */
-#define FLOOD_RENDER_MIN_NS 12000000ULL /* ≤ ~80 fps while draining */
+#define PTY_FLOOD_PARSE_NS 25000000ULL /* 25 ms of parsing per pass */
+
+// Present hold (present_hold.h): one child write crosses the PTY as a series
+// of ~4 KiB reads, so a present between two of them shows a half-painted
+// frame. A present waits for PTY output to go quiet for PTY_SETTLE_NS, but
+// never longer than PRESENT_MAX_HOLD_NS from the first unpresented chunk,
+// and while a backlog drains presents are PRESENT_FLOOD_GAP_NS apart
+// (<= ~80 fps).
+#define PTY_SETTLE_NS        2000000ULL  /* 2 ms of quiet ends a burst */
+#define PRESENT_MAX_HOLD_NS  12000000ULL /* longest a burst holds a frame */
+#define PRESENT_FLOOD_GAP_NS 12000000ULL /* spacing while draining */
 
 // PTY data event payload
 typedef struct
@@ -219,8 +228,9 @@ struct Sdl3BackendData
      * pty_kb_check_ready(). */
     SDL_AtomicInt pty_bytes_read;
     SDL_AtomicInt pty_bytes_parsed;
-    Uint64 last_present_ns;   /* SDL ticks (ns) of the last presented frame */
-    TimerId flood_hold_timer; /* releases a coalesced frame (TIMER_INVALID = none) */
+    PresentHold phold;      /* when a dirty screen may present (SDL ticks, ns) */
+    TimerId present_timer;  /* wakes the loop when the hold ends (TIMER_INVALID = none) */
+    Uint64 present_wake_ns; /* the deadline present_timer is armed for */
 
 #ifdef _WIN32
     HANDLE wakeup_event;
@@ -1273,6 +1283,23 @@ static void sdl3_cancel_timer(Sdl3BackendData *d, TimerId *id)
     }
 }
 
+// Aim the one present timer at `at_ns` (SDL ticks), or cancel it when 0. It
+// carries no decision: when it fires, the render step asks the hold again.
+static void sdl3_present_wake(Sdl3BackendData *d, Uint64 at_ns)
+{
+    if (at_ns == 0) {
+        sdl3_cancel_timer(d, &d->present_timer);
+        return;
+    }
+    if (timer_active(d->timers, d->present_timer) && d->present_wake_ns == at_ns)
+        return;
+    sdl3_cancel_timer(d, &d->present_timer);
+    Uint64 now = SDL_GetTicksNS();
+    d->present_wake_ns = at_ns;
+    d->present_timer = timer_add_once_ns(d->timers, at_ns > now ? at_ns - now : 1,
+                                         TCODE_PRESENT_WAKE, NULL);
+}
+
 // Keep a one-shot timer aimed at a script wait that ends in `ms`. The step
 // recomputes the remaining time on every pass, so an unchanged deadline must
 // not re-arm.
@@ -1398,7 +1425,12 @@ static bool sdl3_init(PorttyBackend *self, PorttyApp *app,
     d->resize_overlay_timer = TIMER_INVALID;
     d->notification_timer = TIMER_INVALID;
     d->script_wake_timer = TIMER_INVALID;
-    d->flood_hold_timer = TIMER_INVALID;
+    d->present_timer = TIMER_INVALID;
+    phold_init(&d->phold, &(PresentHoldConfig){
+                              .settle_ns = PTY_SETTLE_NS,
+                              .max_hold_ns = PRESENT_MAX_HOLD_NS,
+                              .flood_interval_ns = PRESENT_FLOOD_GAP_NS,
+                          });
     d->record_timer = TIMER_INVALID;
     d->cursor_blink_visible = true;
     d->has_focus = true;
@@ -3042,7 +3074,7 @@ static void sdl3_render_paced(Sdl3BackendData *d, TerminalBackend *term)
     SDL_RenderPresent(d->sdl_renderer);
     bool uploaded = rend_gpu_upload_flush(&rend->upload);
     Uint64 after_ns = SDL_GetTicksNS();
-    d->last_present_ns = after_ns;
+    phold_presented(&d->phold, after_ns);
     pacer_cost(&d->pacer, before_ns - start_ns);
     pacer_end(&d->pacer, before_ns, after_ns);
     if (pace_trace_active())
@@ -3090,8 +3122,8 @@ static void sdl3_handle_timer(PorttyBackend *self, Sdl3BackendData *d,
         sdl3_notify_hide(d);
         terminal_mark_dirty(term);
         break;
-    case TCODE_FLOOD_HOLD:
-        d->flood_hold_timer = TIMER_INVALID; // the render step presents now
+    case TCODE_PRESENT_WAKE:
+        d->present_timer = TIMER_INVALID; // the render step asks the hold again
         break;
     case TCODE_SCRIPT_WAKE:
         d->script_wake_timer = TIMER_INVALID; // the script steps at the top of the loop
@@ -3698,6 +3730,7 @@ static int sdl3_run(PorttyBackend *self)
                         int pushed = rend_sdl3_process_pty_data(rend, term, payload->data, payload->len);
                         if (pushed > 0)
                             pty_scrolled = true;
+                        phold_output(&d->phold, SDL_GetTicksNS());
                         SDL_AddAtomicInt(&d->pty_bytes_parsed, (int)payload->len);
                         /* A program that pushed the kitty keyboard flags
                          * and died leaves them set; the shell then gets
@@ -3979,6 +4012,7 @@ static int sdl3_run(PorttyBackend *self)
         }
 
         // === 3. Render (only blocking call during active rendering) ===
+        phold_set_flooding(&d->phold, d->flood_paused);
         terminal_flush_damage(term);
         /* Apply grid-content damage to the renderer's cached grid layer.
          * coffer reports image/animation damage on a separate channel that
@@ -3991,38 +4025,24 @@ static int sdl3_run(PorttyBackend *self)
         if (d->pacing && pacer_mode(&d->pacer) != PACER_FREE) {
             sdl3_render_paced(d, term);
         } else if (terminal_needs_redraw(term)) {
-            // While a parse-backlog is still queued (flood), presenting is
-            // coalesced to a minimum frame interval. Skipping the draw
-            // leaves the redraw flag and the accumulated damage rect
-            // alone: the next pass that presents covers it all. A pending
-            // capture reads the presented buffer, so it always presents.
+            // The present hold holds a frame while PTY output is still
+            // arriving (see present_hold.h). Skipping the draw leaves the
+            // redraw flag and the accumulated damage rect alone: the next
+            // pass that presents covers it all. A pending capture reads the
+            // presented buffer, so it always presents.
             bool capture_pending = d->pending_screendump ||
                                    d->pending_renderdump ||
                                    d->pending_record_frame;
-            bool flood_hold = d->flood_paused && !capture_pending &&
-                              SDL_GetTicksNS() - d->last_present_ns <
-                                  FLOOD_RENDER_MIN_NS;
-            if (flood_hold) {
-                // The hold must not outlive the backlog: a pass can end
-                // with the queue drained and the reader paused (no
-                // further wakeups), so arm the timer that forces the
-                // final frame out when the minimum interval is over.
-                if (!timer_active(d->timers, d->flood_hold_timer)) {
-                    Uint64 since = SDL_GetTicksNS() - d->last_present_ns;
-                    Uint64 wait_ns = FLOOD_RENDER_MIN_NS - since + 100000ULL;
-                    d->flood_hold_timer = timer_add_once_ns(
-                        d->timers, wait_ns, TCODE_FLOOD_HOLD, NULL);
-                }
-            } else {
-                sdl3_cancel_timer(d, &d->flood_hold_timer);
+            if (capture_pending || phold_release_ns(&d->phold) <= SDL_GetTicksNS()) {
                 bool cursor_vis = !d->has_focus || !terminal_get_cursor_blink(term) || d->cursor_blink_visible;
                 rend_sdl3_draw_terminal(rend, term, cursor_vis);
                 Uint64 present_start_ns = SDL_GetTicksNS();
                 SDL_RenderPresent(d->sdl_renderer);
                 bool uploaded = rend_gpu_upload_flush(&rend->upload);
-                d->last_present_ns = SDL_GetTicksNS();
+                Uint64 present_end_ns = SDL_GetTicksNS();
+                phold_presented(&d->phold, present_end_ns);
                 if (pace_trace_active())
-                    sdl3_pace_trace(d, term, present_start_ns, d->last_present_ns,
+                    sdl3_pace_trace(d, term, present_start_ns, present_end_ns,
                                     false);
                 terminal_clear_redraw(term);
                 // The upload lands after this frame was drawn: draw one more
@@ -4032,21 +4052,23 @@ static int sdl3_run(PorttyBackend *self)
             }
         }
 
-        // === Flood guard: guarantee the held reader its next pass ===
-        // A pass that ends on the parse budget leaves the reader paused, and
-        // it may also have emptied the event queue: a paused reader cannot
-        // post more PTY data, so nothing is left to wake the loop. It then
-        // blocks in SDL_WaitEvent with the child blocked on a full PTY
-        // buffer — the backlog never drains and a script waiting on the child
-        // never sees it leave. Arm the hold timer so the next pass resumes the
-        // reader, whether or not a frame was pending.
-        if (d->flood_paused && !timer_active(d->timers, d->flood_hold_timer)) {
-            Uint64 since = SDL_GetTicksNS() - d->last_present_ns;
-            Uint64 wait_ns = since < FLOOD_RENDER_MIN_NS
-                                 ? FLOOD_RENDER_MIN_NS - since + 100000ULL
-                                 : 100000ULL;
-            d->flood_hold_timer = timer_add_once_ns(d->timers, wait_ns,
-                                                    TCODE_FLOOD_HOLD, NULL);
+        // === Wake for the next present ===
+        // Nothing else is guaranteed to wake the loop when the present hold
+        // ends: arm the timer for its deadline when a frame is waiting on it. A pass that ends on the flood guard's parse
+        // budget has the reader paused, and a paused reader posts nothing, so
+        // the loop would block in SDL_WaitEvent with the child blocked on a
+        // full PTY buffer; wake it for the next slice whether or not a frame
+        // is waiting.
+        {
+            Uint64 now_ns = SDL_GetTicksNS();
+            Uint64 release_ns = phold_release_ns(&d->phold);
+            Uint64 wake_ns = 0;
+            if (!(d->pacing && pacer_mode(&d->pacer) != PACER_FREE) &&
+                terminal_needs_redraw(term) && release_ns > now_ns)
+                wake_ns = release_ns;
+            else if (d->flood_paused)
+                wake_ns = release_ns > now_ns ? release_ns : now_ns + 100000ULL;
+            sdl3_present_wake(d, wake_ns);
         }
 
         // === Debug script: post-render screendump ===
@@ -4117,7 +4139,7 @@ static int sdl3_run(PorttyBackend *self)
     sdl3_cancel_timer(d, &d->resize_overlay_timer);
     sdl3_cancel_timer(d, &d->notification_timer);
     sdl3_cancel_timer(d, &d->script_wake_timer);
-    sdl3_cancel_timer(d, &d->flood_hold_timer);
+    sdl3_cancel_timer(d, &d->present_timer);
 
     // Stop reader thread
     SDL_SetAtomicInt(&d->running, 0);

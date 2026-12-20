@@ -150,3 +150,6 @@ tests/test_uri_list.c	text/uri-list parsing for dropped file paths tests
 src/paste_sanitize.c	Terminal-control sanitizing for pasted payloads
 src/paste_sanitize.h	Terminal-control sanitizing for pasted payloads interface
 tests/test_paste_sanitize.c	Terminal-control sanitizing for pasted payloads tests
+src/present_hold.c	Present hold: when a dirty screen may be presented
+src/present_hold.h	Present hold: hold a present while PTY output is still arriving
+tests/test_present_hold.c	Present hold tests

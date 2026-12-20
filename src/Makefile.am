@@ -86,7 +86,7 @@ PORTTY_COMMON_SRC = \
     embedded_term.c embedded_term.h \
     portty_bug.c heap_harden.c \
     rend_common.c rend_boxdraw.c lottie_raster.c lottie_raster.h \
-    portty_script.c portty_frame_rec.c portty_pace_trace.c frame_pacer.c
+    portty_script.c portty_frame_rec.c portty_pace_trace.c frame_pacer.c present_hold.c
 
 PORTTY_COMMON_CFLAGS = $(FREETYPE_CFLAGS) $(HARFBUZZ_CFLAGS) \
     $(LIBPNG_CFLAGS) $(COFFER_CFLAGS) $(THORVG_CFLAGS) \
@@ -148,7 +148,7 @@ EXTRA_DIST = native_input_wayland.c native_input_none.c \
     font_resolve.h font_resolve_w32.h heap_harden.h os_compat.h pager.h \
     path_compat.h png_reader.h png_writer.h qoi_writer.h portty_app.h \
     portty_appmodel.h portty_backend.h \
-    portty_bug.h portty_conf.h portty_script.h portty_frame_rec.h portty_pace_trace.h frame_pacer.h portty_pty.h \
+    portty_bug.h portty_conf.h portty_script.h portty_frame_rec.h portty_pace_trace.h frame_pacer.h present_hold.h portty_pty.h \
     rend_common.h rend_sdl3_atlas.h rend_sdl3.h rend_sdl3_shader.h \
     rend_sdl3_upload.h \
     shell_quote.h \

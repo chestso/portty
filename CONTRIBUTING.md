@@ -158,6 +158,7 @@ cd build && make check
 | `test_atlas`              | Texture atlas: insert/lookup, shelf packing, eviction (SDL3 backend only)                                                 |
 | `test_timer`              | Event-driven timer manager against a fake scheduler (epochs, stale events, deadline grid)                                 |
 | `test_frame_pacer`        | Frame pacer against a simulated display (cadence at 24/30/60 fps, 59.96/144 Hz, stalls, modes)                            |
+| `test_present_hold`       | Present hold: settle window, burst cap, flood spacing, stale bursts (no SDL)                                              |
 | `test_pace_trace`         | Pace trace line format and file round-trip                                                                                |
 | `test_portty_app`         | PorttyApp terminal callbacks, host shortcuts and middle-click primary paste                                               |
 | `test_debug_script`       | Script parser                                                                                                             |
