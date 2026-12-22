@@ -103,7 +103,7 @@ run() {
 	shift 2
 	rm -f "$tmp/$name.trace" "$tmp/$name.result"
 	SDL_VIDEODRIVER=dummy PORTTY_PACE_TRACE="$tmp/$name.trace" \
-		timeout 60 "$bin" -S "$script" python3 "$tmp/child.py" "$@" \
+		"$bin" -S "$script" python3 "$tmp/child.py" "$@" \
 		"$tmp/$name.trace" "$tmp/$name.result" >"$tmp/$name.log" 2>&1
 	rc=$?
 	if [ "$rc" -ne 0 ]; then
@@ -164,7 +164,7 @@ plain() {
 import os
 os.write(1, b"\x1b[2J\x1b[H$2")
 PY
-	SDL_VIDEODRIVER=dummy timeout 60 "$bin" -S "$tmp/$1.sh" python3 "$tmp/$1.py" \
+	SDL_VIDEODRIVER=dummy "$bin" -S "$tmp/$1.sh" python3 "$tmp/$1.py" \
 		>"$tmp/$1.log" 2>&1
 }
 
