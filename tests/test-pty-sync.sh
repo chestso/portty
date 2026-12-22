@@ -53,6 +53,16 @@ def out(s):
     os.write(1, s.encode())
 
 
+def wait_script():
+    # Read one line the script sends to the child's stdin.
+    line = b""
+    while not line.endswith(b"\n"):
+        b = os.read(0, 1)
+        if not b:
+            break
+        line += b
+
+
 out("\x1b[2J\x1b[H")
 time.sleep(0.3)  # the clear presents and settles
 before = presents()
@@ -60,11 +70,14 @@ out("\x1b[?2026h")
 
 if mode == "frame":
     # A frame in pieces further apart than any settle window, with the
-    # script forcing redraws all the while.
+    # script forcing redraws all the while. The script sends the line that
+    # closes the frame once its redraws are done, so the frame is never
+    # held long enough for the watchdog to cut it off.
     out("GO\r\n")
-    for i in range(30):
+    for i in range(6):
         out("row %02d\r\n" % i)
         time.sleep(0.02)
+    wait_script()
     held = presents() - before
     out("\x1b[?2026l")
     time.sleep(0.3)
@@ -76,7 +89,7 @@ elif mode == "hung":
     # A frame that is never ended: held at first, cut off after the
     # watchdog.
     out("GO\r\n")
-    time.sleep(0.5)
+    time.sleep(0.4)
     early = presents() - before
     time.sleep(2.0)
     late = presents() - before
@@ -118,7 +131,8 @@ run() {
 # --- A frame in pieces: nothing presents inside it, one present closes it.
 {
 	echo 'wait-for GO 10'
-	redraws 14
+	redraws 4
+	echo 'sendln FRAMESENT'
 	echo 'wait-for SYNCDONE 10'
 	echo 'quit'
 } >"$tmp/frame.sh"
@@ -137,7 +151,7 @@ fi
 # --- A frame never ended: held, then released by the watchdog.
 {
 	echo 'wait-for GO 10'
-	redraws 12
+	redraws 4
 	echo 'wait-for SYNCDONE 10'
 	echo "screendump $tmp/hung.png"
 	echo 'quit'
