@@ -17,6 +17,9 @@ or install it as a command:
 ```bash
 pip install contrib/lottie-arcade
 lottie-arcade
+
+# Watch it play itself
+lottie-arcade --auto
 ```
 
 It needs a terminal that speaks the coffer Lottie protocol — portty. In another

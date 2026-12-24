@@ -1,6 +1,6 @@
 # plotty
 
-A Python TUI application that plays Lottie animations in [portty](https://github.com/nicm/portty),
+A Python TUI application that plays Lottie animations in [portty](https://github.com/chestso/portty),
 using the coffer Lottie APC protocol.
 
 ## Theme
@@ -13,7 +13,11 @@ palette (Dracula Classic). Colors are referenced by token name in the CSS —
 
 ## Installation
 
+Requires Python ≥ 3.10 and [Textual](https://textual.textualize.io/) (installed automatically as a dependency).
+
 ```bash
+pip install contrib/plotty   # from the portty checkout
+# or, from this directory:
 pip install .
 ```
 
@@ -21,6 +25,13 @@ pip install .
 
 ```bash
 plotty [options] <file.json>
+
+# Run inside portty
+portty -- plotty animation.json
+
+# Play once, or start at 2x speed
+plotty -L animation.json
+plotty -s 2 animation.json
 ```
 
 ### Options
@@ -44,4 +55,6 @@ plotty [options] <file.json>
 | `L`       | Toggle loop                             |
 | `b`       | Toggle background/foreground layer      |
 | `[`/`]`   | Decrease / increase opacity (10% steps) |
+| `g`       | Toggle soft background                  |
+| `?`       | Toggle help panel                       |
 | `q`/`Esc` | Quit                                    |

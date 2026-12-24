@@ -1,6 +1,6 @@
 # Contributing to portty
 
-This document covers how to build, test, and hack on portty. For user-facing documentation see [README.md](README.md); for how the program is put together see [ARCHITECTURE.md](ARCHITECTURE.md).
+This document covers how to build, test, and hack on portty. User-facing documentation starts at [README.md](README.md) and lives under `docs/`; for how the program is put together see [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## Building from source
 
@@ -54,6 +54,28 @@ coffer is found through pkg-config. With coffer installed under `~/.local`, put 
 ThorVG is optional: `configure` enables Lottie when `thorvg-1` is found, and `--disable-lottie` turns it off explicitly.
 
 `scripts/fetch-qoi.sh` downloads the QOI header to `third_party/qoi/` at configure time if it is missing. The pin is a commit hash, not a release. The header is gitignored but listed in `EXTRA_DIST`, so a `make dist` tarball carries it and `configure` never needs the network against a read-only srcdir.
+
+### Dependencies
+
+All platforms:
+
+- coffer (VT engine, consumed via `pkg-config coffer >= 0.26.1`; source at https://github.com/chestso/coffer)
+- SDL3 (>= 3.4.0)
+- freetype2 (>= 2.13 for COLR v1 APIs)
+- harfbuzz (>= 2.0)
+- libpng
+- ThorVG 1.0 or newer (optional, direct portty dependency for CPU Lottie rasterization; `--disable-lottie` builds without it)
+
+The SDL3 backend uses SDL's GPU renderer for gamma-correct linear-light blending, so a working GPU backend is required **at runtime**: Vulkan on Linux, Direct3D 12 on Windows, Metal on macOS.
+
+Linux only:
+
+- fontconfig (font discovery)
+- a Vulkan runtime (loader + ICD, e.g. `mesa-vulkan-drivers`) for the GPU renderer
+
+macOS only:
+
+- Core Text + Core Foundation (system frameworks, always available; SDL3 also links GameController, CoreHaptics, CoreMotion, and CoreMedia)
 
 ## Make targets
 
@@ -191,7 +213,7 @@ The framework is custom (not glib/gtest): `tests/test_helpers.h` provides `ASSER
 
 ## Debug scripts
 
-`portty -S FILE` drives the UI headlessly: send input, wait for output, assert on the buffer, move the mouse, resize, change the display scale, and capture the presented frame, an offscreen render or a recording. The vocabulary is documented in [README.md](README.md#scripting) and the harness in [ARCHITECTURE.md](ARCHITECTURE.md#debug-scripts-and-tests); it is the fastest way to reproduce compositing, GPU and timing bugs, because the unit tests cannot see a frame.
+`portty -S FILE` drives the UI headlessly: send input, wait for output, assert on the buffer, move the mouse, resize, change the display scale, and capture the presented frame, an offscreen render or a recording. The vocabulary is documented in [docs/scripting.md](docs/scripting.md) and the harness in [ARCHITECTURE.md](ARCHITECTURE.md#debug-scripts-and-tests); it is the fastest way to reproduce compositing, GPU and timing bugs, because the unit tests cannot see a frame.
 
 When authoring a script from a shell, watch who expands `\n` first. `printf 'send ls\n' > s.txt` writes a real newline and splits the script line, so the send never gets its newline and the run sits at a prompt. Use a quoted heredoc, where every backslash stays literal until portty reads the file:
 

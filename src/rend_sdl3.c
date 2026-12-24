@@ -1078,7 +1078,7 @@ static void render_cell(RendererSdl3Data *data, TerminalBackend *term,
 
     // Width is authoritative from cell.width (the term backend enforces the
     // "VS16 → 2 cells" rule in convert_vterm_screen_cell). No render-time
-    // width override needed here. See README.md "Emoji Width Paradigm".
+    // width override needed here. See ARCHITECTURE.md "Emoji, symbol and Nerd Font rendering".
 
     if (cps[0] > 0x7F)
         vlog("render_cell: U+%04X style=%d emoji=%d cols=%d cell.w=%d\n",

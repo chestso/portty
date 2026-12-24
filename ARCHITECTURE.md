@@ -1,8 +1,9 @@
 # portty architecture
 
 How portty is put together and why. For build instructions and the test
-workflow see [CONTRIBUTING.md](CONTRIBUTING.md); for a feature list see
-[README.md](README.md). Image protocols have their own document:
+workflow see [CONTRIBUTING.md](CONTRIBUTING.md); for the user-facing
+documentation start at [README.md](README.md) and
+[docs/features.md](docs/features.md). Image protocols have their own document:
 [docs/inline-image-architecture.md](docs/inline-image-architecture.md).
 
 - [Layers](#layers)
@@ -18,6 +19,7 @@ workflow see [CONTRIBUTING.md](CONTRIBUTING.md); for a feature list see
 - [Images](#images)
 - [The coffer boundary](#the-coffer-boundary)
 - [Cell widths](#cell-widths)
+- [Emoji, symbol and Nerd Font rendering](#emoji-symbol-and-nerd-font-rendering)
 - [Scales and coordinates](#scales-and-coordinates)
 - [Debug scripts and tests](#debug-scripts-and-tests)
 - [Invariants worth knowing](#invariants-worth-knowing)
@@ -732,6 +734,23 @@ keyboard-protocol allowlists opt in.
 The renderer walks a row in plain column order through `TerminalRowIter` and
 increments by `cell.width`; there is no peek-ahead and no shift-versus-absorb
 decision. `rend_sdl3.c` does no VS16 detection of its own.
+
+## Emoji, symbol and Nerd Font rendering
+
+The width rules are in [Cell widths](#cell-widths); this section is how the
+renderer draws the glyphs those rules place.
+
+portty's renderer deliberately breaks the Unicode rule that VS15 (text presentation selector) forces text-only rendering. The guiding principle is **beauty over spec**: if the color emoji font has a glyph for a codepoint, portty prefers it — even when VS15 is present. VS15 only narrows the cell width to 1 column; it does not block access to the color emoji font. This is the same treatment already given to ambiguous-width symbols: they route to the color emoji font (if it carries the glyph) at 1-cell width. VS15 is just the explicit form of that.
+
+**Coverage-aware emoji selection.** A codepoint routes to the color emoji font whenever the emoji font carries the glyph, regardless of VS15. Regional indicators are always emoji. When VS15 (U+FE0E) is present, the cell width is 1 column whenever UTS #51 defines a text glyph for the base (coffer's `CFR_TEXT_PRES` table — ⚡ U+26A1 narrows, a CJK ideograph or 😀 U+1F600 does not, having no narrow form), and routing to the color emoji font still happens if the glyph is available. Plain text-default emoji codepoints (Dingbats, Misc Symbols) without VS16 stay on the text font when the emoji font lacks the glyph — they are not silently downgraded to a missing-emoji glyph or routed through the emoji path only to fall back after shaping fails.
+
+**Symbol-class glyphs preserve font design.** Dingbats, Misc Symbols, Misc Technical, Geometric Shapes, Supplemental Arrows-B, and Misc Symbols & Arrows rendered through a text font keep their natural design width and are centered horizontally in the cell (FreeType's left bearing is intentionally discarded because mono fonts often calibrate it to an oversized advance — e.g. Noto Sans Mono ✶ has advance 1.2×em with the ink centered in that wider advance). They sit on the typographic baseline vertically. No downscale is applied: portty never resamples non-emoji glyphs, which would visibly destroy crispness. Horizontal overhang into neighbor cells is allowed and handled cleanly by the two-pass row draw (backgrounds first, then glyphs).
+
+**ZWJ sequences the font can't compose.** A cluster that shapes to more than one glyph — an emoji ZWJ sequence the emoji font has no ligature for, such as 🐦‍⬛ on a font predating Emoji 15.0 — has its components laid out across the cells the cluster occupies instead of being drawn glyph-on-glyph. Each component gets an advance-proportional slot and a whole-cell raster budget, and the ZWJ's own zero-advance placeholder is dropped. Composed sequences (one glyph) and baseline-anchored text runs are untouched: the latter already honor HarfBuzz's own x positions. See `rend_layout_shaped_run`.
+
+**Nerd Fonts render inline as icon-class text glyphs.** NF codepoints live in the BMP Private Use Area and Supplementary PUA (U+E000–U+F8FF, U+F0000–U+FFFFD, U+100000–U+10FFFD). NF glyphs are sized like text — the font's outline data renders them at native cap-height, the same as a letter `A`. They take the plain text rendering path: no downscale, no min-fit clamp, FreeType's `bitmap_left` honored on the typographic baseline, horizontal overhang into neighbor cells absorbed by the two-pass row draw. Nerd Fonts v2 codepoints in U+F900–U+FAFF are translated to their v3 SPUA equivalents before shaping. Note the cell-width difference: coffer classifies the v2 range U+F900–U+FAFF as double-width (CJK Compatibility Ideographs), so a v2 codepoint occupies 2 cells in the grid, while the v3 SPUA range is ambiguous-width and occupies 1 cell by default (2 only with `ambiguous_wide`). The translation happens in the renderer after coffer has already assigned the cell width, so a v2 codepoint keeps its 2-cell slot even though the translated v3 glyph renders at 1-cell metrics. The icons are color-modulated by the foreground SGR color (NF glyphs are plain outlines, not COLR color emoji), unlike pre-modulated emoji.
+
+**Renderer policy lives in `rend_common`.** The decisions above (emoji coverage routing, downscale gating, NF v2→v3, symbol-class horizontal centering) are factored into shared helpers — `rend_resolve_cell_style`, `rend_plan_glyph`, `rend_apply_glyph_layout`, `rend_layout_shaped_run`, plus `rend_downscale_bitmap`. The renderer (`rend_sdl3.c`) uses these and diverges from them only in atlas insertion and final placement. The invariant these helpers enforce: only the color-emoji pipeline ever resamples; everything else renders at FreeType's native metrics so crispness is preserved.
 
 ## Scales and coordinates
 
