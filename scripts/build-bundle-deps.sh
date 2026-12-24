@@ -166,7 +166,7 @@ fetch "https://github.com/harfbuzz/harfbuzz/releases/download/${HARFBUZZ_VERSION
 [ -d "$WORK/harfbuzz-${HARFBUZZ_VERSION}" ] || tar -xf "$WORK/harfbuzz-${HARFBUZZ_VERSION}.tar.xz" -C "$WORK"
 rm -rf "$WORK/harfbuzz-build"
 meson setup "$WORK/harfbuzz-build" "$WORK/harfbuzz-${HARFBUZZ_VERSION}" \
-	--prefix="$PREFIX" --buildtype=release --default-library=static \
+	--prefix="$PREFIX" --libdir=lib --buildtype=release --default-library=static \
 	--wrap-mode=nodownload \
 	-Dfreetype=enabled -Dglib=disabled -Dgobject=disabled -Dcairo=disabled \
 	-Dchafa=disabled -Dicu=disabled -Dgraphite2=disabled \
@@ -185,7 +185,7 @@ if [ "$BUNDLE_OS" = "linux" ]; then
 	sdl3_extra="-DSDL_X11_XSCRNSAVER=OFF -DSDL_X11_XTEST=OFF"
 fi
 cmake -G Ninja -S "$WORK/SDL3-${SDL3_VERSION}" -B "$WORK/sdl3-build" \
-	-DCMAKE_INSTALL_PREFIX="$PREFIX" \
+	-DCMAKE_INSTALL_PREFIX="$PREFIX" -DCMAKE_INSTALL_LIBDIR=lib \
 	-DCMAKE_BUILD_TYPE=Release \
 	-DCMAKE_POSITION_INDEPENDENT_CODE=ON \
 	-DSDL_SHARED=OFF -DSDL_STATIC=ON \
@@ -205,7 +205,7 @@ if [ ! -d "$WORK/thorvg" ]; then
 fi
 rm -rf "$WORK/thorvg-build"
 meson setup "$WORK/thorvg-build" "$WORK/thorvg" \
-	--prefix="$PREFIX" --buildtype=release --default-library=static \
+	--prefix="$PREFIX" --libdir=lib --buildtype=release --default-library=static \
 	-Dbindings=capi -Dtests=false -Dloaders=lottie -Dextra=lottie_exp
 ninja -C "$WORK/thorvg-build" -j "$JOBS"
 ninja -C "$WORK/thorvg-build" install

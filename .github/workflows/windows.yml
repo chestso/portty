@@ -17,6 +17,8 @@ jobs:
     defaults:
       run:
         shell: msys2 {0}
+    env:
+      BUNDLE_PREFIX_WIN: ${{ github.workspace }}/bundle-deps
     steps:
       - name: Checkout portty
         uses: actions/checkout@v7
@@ -47,10 +49,10 @@ jobs:
             libtool
             make
             pkg-config
-            meson
             ninja
             cmake
             mingw-w64-ucrt-x86_64-python
+            mingw-w64-ucrt-x86_64-python-pip
             ncurses
             zip
             unzip
@@ -61,15 +63,15 @@ jobs:
       - name: Resolve the bundle prefix
         id: coffer-prefix
         run: |
-          prefix="$(cygpath -m "$HOME/bundle-deps")"
+          prefix="$(cygpath -u "$BUNDLE_PREFIX_WIN")"
           echo "bundle prefix: $prefix"
-          echo "path=$prefix" >> "$(cygpath -u "$GITHUB_OUTPUT")"
+          echo "path=$(cygpath -m "$prefix")" >> "$(cygpath -u "$GITHUB_OUTPUT")"
 
       - name: Cache coffer install
         id: coffer-cache
         uses: actions/cache@v5
         with:
-          # The prefix ($HOME/bundle-deps inside the MSYS2 shell) in host form —
+          # The prefix (github.workspace/bundle-deps) in host form —
           # actions/cache runs on the host, not in the MSYS2 shell. Resolved
           # in the step above rather than spelled out, because the MSYS2 root
           # moves with setup-msys2's `release` input: the upstream release
@@ -81,10 +83,17 @@ jobs:
           path: ${{ steps.coffer-prefix.outputs.path }}
           key: coffer-bundle-ucrt64-v0.26.1
 
+      # The MSYS2 meson refuses to run under MSYS Python in a MinGW
+      # environment; install meson into the UCRT64 Python instead.
+      - name: Install meson for the MinGW toolchain
+        run: |
+          python3 -m pip install --no-cache-dir meson==1.12.1
+
       - name: Build static bundle dependencies
         run: |
+          export BUNDLE_PREFIX="$(cygpath -u "$BUNDLE_PREFIX_WIN")"
           scripts/build-bundle-deps.sh \
-            --prefix "$HOME/bundle-deps" \
+            --prefix "$BUNDLE_PREFIX" \
             --work "$HOME/bundle-work" \
             --jobs "$(nproc)"
 
@@ -92,9 +101,10 @@ jobs:
         if: steps.coffer-cache.outputs.cache-hit != 'true'
         working-directory: coffer
         run: |
+          export BUNDLE_PREFIX="$(cygpath -u "$BUNDLE_PREFIX_WIN")"
           ./autogen.sh
           mkdir build && cd build
-          sh ../configure --prefix="$HOME/bundle-deps" --enable-release
+          sh ../configure --prefix="$BUNDLE_PREFIX" --enable-release
           make -j"$(nproc)"
           make install
 
@@ -104,10 +114,11 @@ jobs:
           # MSYS2 environment (msys2/setup-msys2#98), and /etc/profile
           # overwrites it on every login shell; export it here so
           # pkgconf finds the bundle's coffer.pc and static deps (from the
-          # cache or the fresh build above). $HOME/bundle-deps is a POSIX
+          # cache or the fresh build above). cygpath makes the prefix a POSIX
           # path (no drive letter) — a C:/... path here would split on the
           # drive-letter colon and pkg-config would see two bogus dirs.
-          export PKG_CONFIG_PATH="$HOME/bundle-deps/lib/pkgconfig:$HOME/bundle-deps/lib64/pkgconfig:$PKG_CONFIG_PATH"
+          export BUNDLE_PREFIX="$(cygpath -u "$BUNDLE_PREFIX_WIN")"
+          export PKG_CONFIG_PATH="$BUNDLE_PREFIX/lib/pkgconfig:$BUNDLE_PREFIX/lib64/pkgconfig:$PKG_CONFIG_PATH"
           ./autogen.sh
           mkdir build && cd build
           sh ../configure --enable-release --enable-bundle
@@ -134,12 +145,14 @@ jobs:
 
       - name: Verify the ConPTY bundle
         run: |
-          export PKG_CONFIG_PATH="$HOME/bundle-deps/lib/pkgconfig:$HOME/bundle-deps/lib64/pkgconfig:$PKG_CONFIG_PATH"
+          export BUNDLE_PREFIX="$(cygpath -u "$BUNDLE_PREFIX_WIN")"
+          export PKG_CONFIG_PATH="$BUNDLE_PREFIX/lib/pkgconfig:$BUNDLE_PREFIX/lib64/pkgconfig:$PKG_CONFIG_PATH"
           make -C build verify-conpty
 
       - name: Build the portable ZIP
         run: |
-          export PKG_CONFIG_PATH="$HOME/bundle-deps/lib/pkgconfig:$HOME/bundle-deps/lib64/pkgconfig:$PKG_CONFIG_PATH"
+          export BUNDLE_PREFIX="$(cygpath -u "$BUNDLE_PREFIX_WIN")"
+          export PKG_CONFIG_PATH="$BUNDLE_PREFIX/lib/pkgconfig:$BUNDLE_PREFIX/lib64/pkgconfig:$PKG_CONFIG_PATH"
           make -C build dist-portable
 
       - name: Verify extracted portable ZIP
