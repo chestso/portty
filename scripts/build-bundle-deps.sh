@@ -113,10 +113,6 @@ if [ "$BUNDLE_OS" = "windows" ]; then
 	CC="${CC:-gcc}"
 	CXX="${CXX:-g++}"
 	export CC CXX
-	# Keep PKG_CONFIG_PATH in POSIX form for the native Python/Meson to
-	# MSYS pkg-config handoff; MSYS path conversion would break the list.
-	MSYS2_ENV_CONV_EXCL="${MSYS2_ENV_CONV_EXCL:+$MSYS2_ENV_CONV_EXCL:}PKG_CONFIG_PATH"
-	export MSYS2_ENV_CONV_EXCL
 else
 	CFLAGS="-O2 -fPIC"
 	CXXFLAGS="-O2 -fPIC"
