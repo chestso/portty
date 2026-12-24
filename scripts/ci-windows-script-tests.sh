@@ -1,6 +1,6 @@
 #!/bin/bash
 # Exercise the packaged Windows binary through the script harness.
-set -eu
+set -euo pipefail
 exe="${1:?usage: $0 EXE}"
 work="$PWD/build/smoke"
 mkdir -p "$work"
@@ -67,10 +67,8 @@ EOF
 for i in $(seq 1 10); do
 	rm -f "$work/await-exit.json"
 	rc=0
-	echo "RUN $i START" >&2
 	"$exe" -g 80x24 -v -S "$work/await.script" \
 		>"$work/await-exit.log" 2>&1 || rc=$?
-	echo "RUN $i END rc=$rc" >&2
 	if [ "$rc" -ne 0 ]; then
 		echo "ERROR: portty exited $rc (run $i)" >&2
 		cat "$work/await-exit.log" >&2
@@ -105,10 +103,8 @@ quit
 EOF
 for i in $(seq 1 5); do
 	rc=0
-	echo "PAUSE RUN $i START" >&2
 	"$exe" -g 80x24 -v -S "$work/pause.script" \
 		>"$work/await-pause.log" 2>&1 || rc=$?
-	echo "PAUSE RUN $i END rc=$rc" >&2
 	if [ "$rc" -ne 0 ]; then
 		echo "ERROR: portty exited $rc while paused (run $i)" >&2
 		cat "$work/await-pause.log" >&2
