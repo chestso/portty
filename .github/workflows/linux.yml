@@ -123,8 +123,8 @@ jobs:
     name: Bundle (GNU/Linux)
     runs-on: ubuntu-26.04
     env:
-      BUNDLE_PREFIX: ${{ runner.temp }}/portty-bundle-deps
-      PKG_CONFIG_PATH: ${{ runner.temp }}/portty-bundle-deps/lib/pkgconfig:${{ runner.temp }}/portty-bundle-deps/lib64/pkgconfig
+      BUNDLE_PREFIX: ${{ github.workspace }}/bundle-deps
+      PKG_CONFIG_PATH: ${{ github.workspace }}/bundle-deps/lib/pkgconfig:${{ github.workspace }}/bundle-deps/lib64/pkgconfig
 
     steps:
       - name: Checkout portty
