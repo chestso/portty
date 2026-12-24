@@ -55,10 +55,19 @@ jobs:
       - name: Check artifact versions
         run: scripts/ci-check-release-artifacts.sh "$GITHUB_REF_NAME" artifacts
 
+      - name: Write SHA256SUMS
+        run: |
+          cd artifacts
+          sha256sum linux-x86_64-sdl3/portty-* macos-arm64-sdl3/portty-* \
+            windows-x86_64-sdl3/portty-* tarball/portty-* |
+            awk '{ n = split($2, p, "/"); print $1 "  " p[n] }' | sort -k2 > SHA256SUMS
+          cat SHA256SUMS
+
       - name: Create GitHub release
         uses: softprops/action-gh-release@v3
         with:
           files: |
+            artifacts/SHA256SUMS
             artifacts/linux-x86_64-sdl3/portty-*-linux-*-sdl3.tar.gz
             artifacts/macos-arm64-sdl3/portty-*-macos-*-sdl3.zip
             artifacts/windows-x86_64-sdl3/portty-*-windows-*-sdl3.zip

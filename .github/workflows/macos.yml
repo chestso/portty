@@ -78,6 +78,9 @@ jobs:
           app="$(scripts/ci-verify-macos-bundle.sh "$archive" "$(mktemp -d "$RUNNER_TEMP/portty-package.XXXXXX")")"
           echo "PORTTY_PACKAGED_EXE=$app/Contents/MacOS/portty" >> "$GITHUB_ENV"
 
+      - name: Test install script
+        run: scripts/ci-test-install.sh "$(ls portty-*-macos-*-sdl3.zip)"
+
       - name: Packaged GUI smoke test
         run: scripts/ci-gui-smoke.sh "$PORTTY_PACKAGED_EXE" /tmp/portty-gui-smoke.png "Hello macOS"
 

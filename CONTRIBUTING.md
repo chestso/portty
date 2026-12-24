@@ -121,9 +121,12 @@ Run these from `build/`:
 | Script                           | Purpose                                                                                                                                |
 | -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
 | `scripts/build-bundle-deps.sh`   | Build the pinned static dependencies (zlib, libpng, FreeType, HarfBuzz, SDL3, ThorVG) for `--enable-bundle` on Linux, macOS or Windows |
-| `scripts/ci-*.sh`                | CI helpers used by the workflows: dependency install, bundle verification, smoke tests and release checks                              |
+| `scripts/ci-*.sh`                | CI helpers used by the workflows: dependency install, bundle verification, installer smoke tests, smoke tests and release checks       |
+| `scripts/ci-test-install.ps1`    | CI helper: runs `install.ps1` against the Windows bundle built in the job                                                              |
 | `scripts/make-dist-zip.sh`       | Assemble a portable bundle for Linux, macOS or Windows (called by `make dist-portable`)                                                |
-| `scripts/install-shortcut.ps1`   | Install a Start Menu shortcut for Portty on Windows (called by `make install`)                                                         |
+| `scripts/install.sh`             | Install the latest release bundle for the current user on Linux or macOS (`curl -fsSL https://chest.so/portty/install.sh \| sh`)       |
+| `scripts/install.ps1`            | Install the latest release bundle for the current user on Windows (`irm https://chest.so/portty/install.ps1 \| iex`)                   |
+| `scripts/install-shortcut.ps1`   | Install a Start Menu shortcut for Portty on Windows (called by `make install` and `install.ps1`)                                       |
 | `scripts/uninstall-shortcut.ps1` | Uninstall the Start Menu shortcut (called by `make uninstall`)                                                                         |
 
 ## Architecture

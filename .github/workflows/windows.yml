@@ -111,6 +111,10 @@ jobs:
           archive=$(ls portty-*-windows-*-sdl3.zip)
           scripts/ci-verify-windows-bundle.sh "$archive" "$(mktemp -d)"
 
+      - name: Test install script
+        shell: pwsh
+        run: scripts/ci-test-install.ps1
+
       - name: Packaged stdio tests
         run: scripts/ci-windows-stdio-tests.sh "$PORTTY_PACKAGED_EXE" "$PORTTY_PACKAGED_LAUNCHER"
 

@@ -32,7 +32,19 @@ See [docs/features.md](docs/features.md) for everything.
 
 ## Quick start
 
-Dependencies and full build instructions are in [CONTRIBUTING.md](CONTRIBUTING.md). coffer must be installed first. Portable bundles are attached to each GitHub release for Linux, macOS and Windows; all three are built with `--enable-bundle` and statically link SDL3, ThorVG, FreeType, HarfBuzz, libpng, zlib and coffer (see [Bundle builds](CONTRIBUTING.md#bundle-builds)).
+Install the latest release bundle for the current user (Linux x86_64, macOS arm64 or Windows x86_64):
+
+```sh
+# Linux and macOS
+curl -fsSL https://chest.so/portty/install.sh | sh
+```
+
+```powershell
+# Windows (PowerShell)
+irm https://chest.so/portty/install.ps1 | iex
+```
+
+To build from source, coffer must be installed first; dependencies and full instructions are in [CONTRIBUTING.md](CONTRIBUTING.md). Portable bundles are also attached to each GitHub release; all three are built with `--enable-bundle` and statically link SDL3, ThorVG, FreeType, HarfBuzz, libpng, zlib and coffer (see [Bundle builds](CONTRIBUTING.md#bundle-builds)).
 
 ```bash
 ./autogen.sh

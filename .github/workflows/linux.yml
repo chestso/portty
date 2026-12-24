@@ -79,6 +79,9 @@ jobs:
       - name: Verify bundle
         run: scripts/ci-verify-linux-bundle.sh "$(ls portty-*-linux-*-sdl3.tar.gz)"
 
+      - name: Test install script
+        run: scripts/ci-test-install.sh "$(ls portty-*-linux-*-sdl3.tar.gz)"
+
       - name: Upload source tarball
         uses: actions/upload-artifact@v7
         with:

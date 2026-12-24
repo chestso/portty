@@ -399,6 +399,9 @@ Quick start:
   2. Drag Portty.app to /Applications (or anywhere).
   3. Double-click Portty.app.
 
+To install the latest release for the current user instead:
+  curl -fsSL https://chest.so/portty/install.sh | sh
+
 The bundle includes all required libraries (linked statically when built
 with --enable-bundle) and terminfo. No Homebrew or external dependencies
 needed.
@@ -449,7 +452,8 @@ elif [ "$IS_WINDOWS" -eq 1 ]; then
 	# Fresh staging directory
 	rm -rf "$STAGE_DIR"
 	mkdir -p "$STAGE_DIR/share/icons/hicolor/scalable/apps" \
-		"$STAGE_DIR/share/emacs/site-lisp"
+		"$STAGE_DIR/share/emacs/site-lisp" \
+		"$STAGE_DIR/share/scripts"
 
 	echo "==> Copying portty.exe + porttyw.exe (from $REAL_EXE, $LAUNCHER_EXE)"
 	cp "$REAL_EXE" "$STAGE_DIR/portty.exe"
@@ -464,6 +468,12 @@ elif [ "$IS_WINDOWS" -eq 1 ]; then
 		cp "$SRC_DIR/data/portty.el" \
 			"$STAGE_DIR/share/emacs/site-lisp/portty.el"
 	fi
+	# Shortcut helpers: install.ps1 calls install-shortcut.ps1 so an
+	# installer-created Start Menu shortcut carries the same AppUserModelID as
+	# `make install`.
+	cp "$SRC_DIR/scripts/install-shortcut.ps1" \
+		"$SRC_DIR/scripts/uninstall-shortcut.ps1" \
+		"$STAGE_DIR/share/scripts/"
 
 	# --- ConPTY bundle ---------------------------------------------------------
 	# conpty.dll is loaded at runtime (LoadLibraryEx, not an import), so the
@@ -605,6 +615,9 @@ executables. Only Windows' own DLLs are loaded from System32.
 Quick start:
   1. Extract the ZIP anywhere.
   2. Double-click portty.cmd (or porttyw.exe directly).
+
+To install the latest release for the current user instead (PowerShell):
+  irm https://chest.so/portty/install.ps1 | iex
 
 The ZIP carries two executables, and which one to use depends on where
 you are:
@@ -793,6 +806,9 @@ Quick start:
   2. Run ./portty-<version>-linux-<arch>-sdl3/bin/portty
      Add the bin directory to PATH (or symlink bin/portty somewhere on it)
      to run it as `portty` from anywhere.
+
+To install the latest release for the current user instead:
+  curl -fsSL https://chest.so/portty/install.sh | sh
 
 The bin/portty wrapper locates share/terminfo and share/emacs next to it, so
 keep the directory layout intact. To install desktop integration, copy
