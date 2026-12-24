@@ -17,7 +17,7 @@ jobs:
     runs-on: macos-latest
     env:
       BUNDLE_PREFIX: ${{ github.workspace }}/bundle-deps
-      PKG_CONFIG_PATH: ${{ github.workspace }}/bundle-deps/lib/pkgconfig:${{ github.workspace }}/bundle-deps/lib64/pkgconfig
+      PKG_CONFIG_PATH: ${{ github.workspace }}/bundle-deps/lib/pkgconfig
 
     steps:
       - name: Checkout portty
@@ -61,7 +61,6 @@ jobs:
           mkdir build && cd build
           ../configure --prefix=/usr/local --enable-release --enable-bundle
           make -j"$(sysctl -n hw.ncpu)"
-          make dist-portable
 
       - name: Run tests
         run: make -C build check
@@ -69,6 +68,9 @@ jobs:
       - name: Show test logs
         if: failure()
         run: scripts/ci-show-test-logs.sh build/tests
+
+      - name: Package bundle
+        run: make -C build dist-portable
 
       - name: Verify bundle
         run: |

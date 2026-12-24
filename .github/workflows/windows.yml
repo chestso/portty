@@ -103,6 +103,9 @@ jobs:
         if: failure()
         run: scripts/ci-show-test-logs.sh build/tests
 
+      - name: Package bundle
+        run: scripts/ci-package-windows-bundle.sh
+
       - name: Verify bundle
         run: |
           archive=$(ls portty-*-windows-*-sdl3.zip)
