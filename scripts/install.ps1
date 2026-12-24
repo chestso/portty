@@ -185,13 +185,23 @@
 
 		if ($env:PORTTY_NO_SHORTCUT -ne '1') {
 			$shortcutScript = Join-Path $installDir 'share\scripts\install-shortcut.ps1'
+			$launcherExe = Join-Path $installDir 'porttyw.exe'
 			if (Test-Path -LiteralPath $shortcutScript) {
 				# Evaluating the file as a script block avoids the machine's
 				# script execution policy, which blocks running .ps1 files.
 				$block = [scriptblock]::Create((Get-Content -LiteralPath $shortcutScript -Raw))
-				& $block -ExePath (Join-Path $installDir 'porttyw.exe')
+				& $block -ExePath $launcherExe
 			} else {
-				Write-Warning "share\scripts\install-shortcut.ps1 missing from the bundle; skipping the Start Menu shortcut"
+				# Bundles from before the shortcut script shipped get a plain
+				# shortcut, without the AppUserModelID property.
+				$shell = New-Object -ComObject WScript.Shell
+				$shortcut = $shell.CreateShortcut($startMenu)
+				$shortcut.TargetPath = $launcherExe
+				$shortcut.IconLocation = "$launcherExe,0"
+				$shortcut.Description = 'Portty'
+				$shortcut.WorkingDirectory = $installDir
+				$shortcut.Save()
+				Say "Installed Start Menu shortcut: $startMenu"
 			}
 		}
 

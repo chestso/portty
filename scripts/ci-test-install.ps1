@@ -57,6 +57,30 @@ try {
 	if ($userPath -and ($userPath -split ';' | Where-Object { $_ -ieq $installDir })) {
 		throw 'uninstall left the user PATH entry behind'
 	}
+
+	# Older release bundles carry no share\scripts\install-shortcut.ps1; the
+	# plain WScript.Shell fallback must still create and remove a shortcut.
+	$unpack = Join-Path $dir 'unpack'
+	Expand-Archive -LiteralPath $zip -DestinationPath $unpack -Force
+	$pkg = Get-ChildItem -LiteralPath $unpack -Directory | Select-Object -First 1
+	Remove-Item -LiteralPath (Join-Path $pkg.FullName 'share\scripts') -Recurse -Force
+	$oldDir = Join-Path $dir 'old'
+	New-Item -ItemType Directory -Path $oldDir | Out-Null
+	$oldZip = Join-Path $oldDir $archive.Name
+	Compress-Archive -Path $pkg.FullName -DestinationPath $oldZip
+	$oldHash = (Get-FileHash -LiteralPath $oldZip -Algorithm SHA256).Hash.ToLowerInvariant()
+	"$oldHash  $($archive.Name)" | Set-Content -LiteralPath (Join-Path $oldDir 'SHA256SUMS') -Encoding ascii
+	$oldInstall = Join-Path $dir 'PorttyOld'
+	$env:PORTTY_DOWNLOAD_BASE = 'file:///' + (($oldDir -replace '\\', '/').TrimStart('/'))
+	$env:PORTTY_INSTALL_DIR = $oldInstall
+	$env:PORTTY_NO_PATH = '1'
+	Remove-Item Env:PORTTY_UNINSTALL -ErrorAction SilentlyContinue
+	$installer | Invoke-Expression
+	if (-not (Test-Path -LiteralPath $startMenu)) { throw 'fallback shortcut was not created' }
+	$env:PORTTY_UNINSTALL = '1'
+	$installer | Invoke-Expression
+	if (Test-Path -LiteralPath $startMenu) { throw 'fallback uninstall left the shortcut behind' }
+	if (Test-Path -LiteralPath $oldInstall) { throw 'fallback uninstall left the install directory behind' }
 } finally {
 	Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
 	Remove-Item Env:PORTTY_VERSION, Env:PORTTY_DOWNLOAD_BASE, Env:PORTTY_INSTALL_DIR,
