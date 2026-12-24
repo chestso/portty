@@ -105,15 +105,17 @@ static void test_contains_values(void)
     ASSERT_TRUE(strstr(r, "/usr/share/fonts/test.ttf") != NULL);
     ASSERT_TRUE(strstr(r, "128 cols x 32 rows") != NULL);
     ASSERT_TRUE(strstr(r, "portty-vty-256color") != NULL);
-    // The cell and grid a child measures: device pixels — the same cell
-    // the renderer uses, and the grid extent the winsize reports. The
-    // value follows the key's reset escape on the same row.
-    const char *cc = strstr(r, "child cell");
-    ASSERT_TRUE(cc != NULL);
-    ASSERT_TRUE(strstr(cc, "\x1b[0m10 x 22 px") != NULL);
-    const char *cg = strstr(r, "child grid");
-    ASSERT_TRUE(cg != NULL);
-    ASSERT_TRUE(strstr(cg, "\x1b[0m1280 x 704 px") != NULL);
+    // The pixel extent the PTY child reads from TIOCGWINSZ: cols*cell in
+    // device pixels, which drops the window remainder (720 px height with
+    // 22 px rows leaves 16 px over). The value follows the key's reset
+    // escape on the same row.
+    const char *cw = strstr(r, "child winsize");
+    ASSERT_TRUE(cw != NULL);
+    ASSERT_TRUE(strstr(cw, "\x1b[0m1280 x 704 px") != NULL);
+    // The child measures the same cell the renderer draws, so there is no
+    // separate child-cell row to report.
+    ASSERT_TRUE(strstr(r, "child cell") == NULL);
+    ASSERT_TRUE(strstr(r, "child grid") == NULL);
     free(r);
 }
 
