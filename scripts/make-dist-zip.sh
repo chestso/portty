@@ -518,7 +518,7 @@ elif [ "$IS_WINDOWS" -eq 1 ]; then
 	# DLLs (those live in System32 and are always present on the user's machine).
 	# We use a worklist: start with the exe, run ldd on each binary, collect any
 	# non-system DLLs we haven't seen yet, then process those too.
-	SYSTEM_DLLS='ADVAPI32|KERNEL32|msvcrt|USER32|GDI32|SHELL32|ole32|OLE32|COMDLG32|SHLWAPI|WS2_32|WINSPOOL|VERSION|WINMM|IMM32|powrprof|PSAPI|DNSAPI|IPHLPAPI|WINHTTP|Secur32|SSPICLI|BCRYPT|NCRYPT|NTDLL|RPCRT4|SETUPAPI|CFGMG32|DEVOBJ|dwmapi|dwrite|D3D|DXGI|windows.storage|processthreadsapi|kernelbase|ucrtbase|msvcp|api-ms-win|win32u|combase|SHCORE|clbcat|propsys|MMDevApi|USERENV|AUTHZ|cryptbase|wldap32|wkscli|netutils|SAMLIB|secur32|SensApi|dpapi|apphelp|sechost|gdi32full|OLEAUT32|USP10|cfgmgr32|schannel|msvcp_win|gpapi|devobj|xtajit'
+	SYSTEM_DLLS='ADVAPI32|KERNEL32|msvcrt|USER32|GDI32|SHELL32|ole32|OLE32|COMDLG32|SHLWAPI|WS2_32|WINSPOOL|VERSION|WINMM|IMM32|powrprof|PSAPI|DNSAPI|IPHLPAPI|WINHTTP|Secur32|SSPICLI|BCRYPT|NCRYPT|NTDLL|RPCRT4|SETUPAPI|CFGMG32|DEVOBJ|dwmapi|dwrite|D3D|DXGI|dcomp|wintypes|windows\.|processthreadsapi|kernelbase|ucrtbase|msvcp|api-ms-win|win32u|combase|SHCORE|clbcat|propsys|MMDevApi|USERENV|AUTHZ|cryptbase|wldap32|wkscli|netutils|SAMLIB|secur32|SensApi|dpapi|apphelp|sechost|gdi32full|OLEAUT32|USP10|cfgmgr32|schannel|msvcp_win|gpapi|devobj|xtajit'
 
 	# Use temp files for the queue and seen-set to avoid subshell variable loss
 	QUEUE="$(mktemp)"
@@ -547,7 +547,11 @@ elif [ "$IS_WINDOWS" -eq 1 ]; then
 			[ -z "$dll" ] && continue
 			[ ! -f "$dll" ] && continue
 			base="$(basename "$dll")"
-			# Skip Windows system DLLs
+			# Skip Windows system DLLs (by path and by name).
+			if printf '%s' "$dll" | tr '\\' '/' |
+				grep -qiE '/(windows|winnt)/(system32|syswow64)/'; then
+				continue
+			fi
 			if echo "$base" | grep -iqE "^($SYSTEM_DLLS)"; then
 				continue
 			fi
