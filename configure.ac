@@ -329,6 +329,9 @@ if test "x$enable_bundle" = "xyes"; then
   portty_bundle_pkg coffer COFFER
   if test "x$HAVE_THORVG" = "xyes"; then
     portty_bundle_pkg thorvg-1 THORVG
+    dnl The ThorVG C API marks symbols dllimport on Windows unless TVG_STATIC
+    dnl is defined; the bundle links the static archive.
+    THORVG_CFLAGS="$THORVG_CFLAGS -DTVG_STATIC"
   fi
 
   if test "x$host_macos" = "xyes"; then
