@@ -1,5 +1,5 @@
 #!/bin/bash
-# make-dist-zip.sh — assemble a portable ZIP of portty.
+# make-dist-zip.sh — assemble a portable bundle of portty.
 #
 # On Windows, produces a self-contained ZIP with the exe, DLLs, terminfo,
 # and a launcher .cmd that runs without MSYS2 installed.
@@ -7,6 +7,11 @@
 # On macOS, produces a ZIP containing a .app bundle with the binary,
 # bundled dylibs (via otool/install_name_tool), terminfo, resources, and
 # an Info.plist. Extract and double-click to run.
+#
+# On Linux, produces a .tar.gz with the binary, a launcher that points at the
+# bundled terminfo/emacs data, desktop entry and icons. The binary must come
+# from a --enable-bundle build, so only the system stack (glibc, Vulkan and
+# display libraries, fontconfig) stays dynamic.
 #
 # Usage (invoked from the top-level Makefile):
 #   make dist-portable
@@ -17,6 +22,7 @@
 # BUILD_DIR defaults to "build", OUTPUT_DIR defaults to ".", BACKEND defaults to "sdl3".
 # On Windows: produces portty-<version>-windows-<arch>-<backend>.zip
 # On macOS:   produces portty-<version>-macos-<arch>-<backend>.zip
+# On Linux:   produces portty-<version>-linux-<arch>-<backend>.tar.gz
 
 set -eu
 
@@ -52,13 +58,48 @@ terminfo_search_path() {
 	printf '%s' "$dirs"
 }
 
+# Copy the third-party notices into a bundle. The Windows-only components
+# (ConPTY) and their notices only belong in the Windows bundle; the source
+# tree and source tarball keep every license text.
+copy_third_party_notices() {
+	local dest="$1" windows="$2" f base
+	mkdir -p "$dest/licenses"
+	for f in "$SRC_DIR"/licenses/*.txt; do
+		base="$(basename "$f")"
+		case "$base" in
+		ConPTY-*)
+			[ "$windows" -eq 1 ] || continue
+			;;
+		esac
+		cp "$f" "$dest/licenses/$base"
+	done
+	if [ "$windows" -eq 1 ]; then
+		cp "$SRC_DIR/THIRD-PARTY-NOTICES.md" "$dest/THIRD-PARTY-NOTICES.md"
+	else
+		awk '
+			/<!-- windows-only:start -->/ { skip = 1; next }
+			/<!-- windows-only:end -->/ { skip = 0; next }
+			!skip
+		' "$SRC_DIR/THIRD-PARTY-NOTICES.md" >"$dest/THIRD-PARTY-NOTICES.md"
+	fi
+}
+
 # ── Platform detection ──────────────────────────────────────────────
 
-if [ "$(uname -s)" = "Darwin" ]; then
+case "$(uname -s)" in
+Darwin)
 	IS_MACOS=1
-else
+	IS_WINDOWS=0
+	;;
+MINGW* | MSYS* | CYGWIN*)
 	IS_MACOS=0
-fi
+	IS_WINDOWS=1
+	;;
+*)
+	IS_MACOS=0
+	IS_WINDOWS=0
+	;;
+esac
 
 if [ "$IS_MACOS" -eq 1 ]; then
 	# --- macOS .app bundle ---------------------------------------------------
@@ -315,6 +356,7 @@ PLIST
 			cp "$SRC_DIR/$doc" "$STAGE_DIR/$doc"
 		fi
 	done
+	copy_third_party_notices "$STAGE_DIR" 0
 
 	# --- PkgInfo ---
 	echo "APPL????" >"$APP_DIR/Contents/PkgInfo"
@@ -374,7 +416,7 @@ README
 	echo "==> Done: $ZIP_FILE"
 	echo "    Size: $(du -h "$ZIP_FILE" | cut -f1)"
 
-else
+elif [ "$IS_WINDOWS" -eq 1 ]; then
 	# ── Windows (MSYS2) ───────────────────────────────────────────────
 	# Original Windows portable ZIP logic below.
 
@@ -458,6 +500,7 @@ else
 			cp "$SRC_DIR/$doc" "$STAGE_DIR/$doc"
 		fi
 	done
+	copy_third_party_notices "$STAGE_DIR" 1
 
 	# --- Terminfo --------------------------------------------------------------
 	echo "==> Compiling terminfo"
@@ -607,4 +650,163 @@ README
 
 	echo "==> Done: $ZIP_FILE"
 	echo "    Size: $(du -h "$ZIP_FILE" | cut -f1)"
+else
+	# ── Linux portable tarball ────────────────────────────────────────
+
+	REAL_EXE="$BUILD_DIR/src/portty"
+	if [ -f "$BUILD_DIR/src/.libs/portty" ]; then
+		REAL_EXE="$BUILD_DIR/src/.libs/portty"
+	fi
+	if [ ! -f "$REAL_EXE" ]; then
+		echo "ERROR: portty binary not found: $REAL_EXE" >&2
+		exit 1
+	fi
+
+	arch_raw="$(uname -m)"
+	case "$arch_raw" in
+	x86_64 | amd64) ARCH=x86_64 ;;
+	aarch64 | arm64) ARCH=aarch64 ;;
+	*) ARCH="$arch_raw" ;;
+	esac
+	PKG_NAME="portty-${VERSION}-linux-${ARCH}-${BACKEND}"
+	STAGE_DIR="$OUTPUT_DIR/$PKG_NAME"
+	TAR_FILE="$OUTPUT_DIR/${PKG_NAME}.tar.gz"
+
+	echo "==> Packaging portty $VERSION (Linux $ARCH, $BACKEND)"
+
+	# A portable bundle must not still link the libraries it ships static.
+	if ! command -v readelf >/dev/null 2>&1; then
+		echo "ERROR: readelf is required to verify the Linux bundle's dependencies" >&2
+		exit 1
+	fi
+	needed="$(readelf -d "$REAL_EXE" |
+		sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p')"
+	bad="$(printf '%s\n' "$needed" |
+		grep -E '^(libSDL3|libthorvg|libharfbuzz|libfreetype|libpng|libz\.so|libcoffer|libstdc\+\+|libgcc_s|libatomic)' || true)"
+	if [ -n "$bad" ]; then
+		echo "ERROR: $REAL_EXE still dynamically links bundled libraries:" >&2
+		printf '  %s\n' $bad >&2
+		echo "Rebuild with --enable-release --enable-bundle against static dependencies." >&2
+		exit 1
+	fi
+
+	rm -rf "$STAGE_DIR"
+	mkdir -p "$STAGE_DIR/bin" \
+		"$STAGE_DIR/share/applications" \
+		"$STAGE_DIR/share/icons/hicolor/scalable/apps" \
+		"$STAGE_DIR/share/icons/hicolor/symbolic/apps" \
+		"$STAGE_DIR/share/emacs/site-lisp" \
+		"$STAGE_DIR/share/terminfo"
+
+	# --- Binary + launcher ---
+	# PORTTY_DATADIR is compiled in for an install prefix, which a relocatable
+	# tarball does not know; the wrapper puts the extracted share/ dirs into
+	# the environment portty hands to child programs.
+	echo "==> Copying portty binary (from $REAL_EXE)"
+	cp "$REAL_EXE" "$STAGE_DIR/bin/portty.real"
+	chmod 755 "$STAGE_DIR/bin/portty.real"
+	cat >"$STAGE_DIR/bin/portty" <<'WRAPPER'
+#!/bin/sh
+self="$0"
+while [ -L "$self" ]; do
+	link=$(readlink "$self")
+	case "$link" in
+	/*) self="$link" ;;
+	*) self=$(dirname "$self")/"$link" ;;
+	esac
+done
+bin=$(CDPATH= cd -- "$(dirname -- "$self")" && pwd)
+root=$(dirname -- "$bin")
+if [ -n "${TERMINFO_DIRS:-}" ]; then
+	TERMINFO_DIRS="$root/share/terminfo:${HOME}/.terminfo:$TERMINFO_DIRS"
+else
+	TERMINFO_DIRS="$root/share/terminfo:${HOME}/.terminfo:"
+fi
+if [ -n "${EMACSLOADPATH:-}" ]; then
+	EMACSLOADPATH="$root/share/emacs/site-lisp:$EMACSLOADPATH"
+else
+	EMACSLOADPATH="$root/share/emacs/site-lisp:"
+fi
+export TERMINFO_DIRS EMACSLOADPATH
+exec "$bin/portty.real" "$@"
+WRAPPER
+	chmod 755 "$STAGE_DIR/bin/portty"
+
+	# --- Data files ---
+	echo "==> Copying data files (icons, desktop entry, emacs)"
+	cp "$SRC_DIR/data/icons/hicolor/scalable/apps/portty.svg" \
+		"$STAGE_DIR/share/icons/hicolor/scalable/apps/portty.svg"
+	cp "$SRC_DIR/data/icons/hicolor/symbolic/apps/portty-symbolic.svg" \
+		"$STAGE_DIR/share/icons/hicolor/symbolic/apps/portty-symbolic.svg"
+	cp "$SRC_DIR/data/applications/portty.desktop" \
+		"$STAGE_DIR/share/applications/portty.desktop"
+	if [ -f "$SRC_DIR/data/portty.el" ]; then
+		cp "$SRC_DIR/data/portty.el" \
+			"$STAGE_DIR/share/emacs/site-lisp/portty.el"
+	fi
+
+	# --- Terminfo ---
+	echo "==> Compiling terminfo"
+	if ! command -v tic >/dev/null 2>&1; then
+		echo "ERROR: tic is required to compile terminfo for the bundle" >&2
+		exit 1
+	fi
+	terminfo_dirs="$(terminfo_search_path)"
+	if ! TERMINFO_DIRS="$terminfo_dirs" \
+		tic -x -o "$STAGE_DIR/share/terminfo" "$SRC_DIR/data/portty.ti"; then
+		echo "ERROR: tic failed — cannot resolve use= entries (searched: $terminfo_dirs)" >&2
+		exit 1
+	fi
+	(cd "$STAGE_DIR/share/terminfo" && find . -type f)
+
+	# --- Docs ---
+	echo "==> Copying documentation"
+	for doc in README.md COPYING; do
+		if [ -f "$SRC_DIR/$doc" ]; then
+			cp "$SRC_DIR/$doc" "$STAGE_DIR/$doc"
+		fi
+	done
+	copy_third_party_notices "$STAGE_DIR" 0
+
+	# --- README ---
+	echo "==> Writing README-PORTABLE.txt"
+	cat >"$STAGE_DIR/README-PORTABLE.txt" <<'README'
+Portty (Linux Portable)
+=======================
+
+This is a relocatable Linux build of portty. SDL3, ThorVG, FreeType,
+HarfBuzz, libpng and coffer are linked statically into portty.real.
+
+Quick start:
+  1. Extract the tarball anywhere.
+  2. Run ./portty-<version>-linux-<arch>-sdl3/bin/portty
+     Add the bin directory to PATH (or symlink bin/portty somewhere on it)
+     to run it as `portty` from anywhere.
+
+The bin/portty wrapper locates share/terminfo and share/emacs next to it, so
+keep the directory layout intact. To install desktop integration, copy
+share/applications/portty.desktop into ~/.local/share/applications and the
+share/icons tree into ~/.local/share/icons (and make `portty` reachable on
+PATH).
+
+Runtime requirements (system contract):
+  - glibc-based Linux with a Vulkan loader and GPU driver (SDL3 GPU renderer)
+  - fontconfig and system fonts (Linux font resolution)
+  - libwayland-client (linked for native Wayland input) plus the X11 or
+    Wayland client libraries SDL loads at runtime
+A Vulkan driver is required; there is no OpenGL fallback.
+
+To uninstall, delete the extracted directory and any symlink you created.
+Configuration lives in ~/.config/portty/portty.conf.
+README
+
+	# --- Create tarball ---
+	echo "==> Creating tarball: $(basename "$TAR_FILE")"
+	rm -f "$TAR_FILE"
+	tar -czf "$TAR_FILE" -C "$OUTPUT_DIR" "$PKG_NAME"
+
+	rm -rf "$STAGE_DIR"
+
+	echo "==> Done: $TAR_FILE"
+	echo "    Size: $(du -h "$TAR_FILE" | cut -f1)"
 fi

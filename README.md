@@ -32,7 +32,7 @@ See [docs/features.md](docs/features.md) for everything.
 
 ## Quick start
 
-Dependencies and full build instructions are in [CONTRIBUTING.md](CONTRIBUTING.md). coffer must be installed first.
+Dependencies and full build instructions are in [CONTRIBUTING.md](CONTRIBUTING.md). coffer must be installed first. Portable bundles are attached to each GitHub release; Linux bundles statically link SDL3, ThorVG, FreeType, HarfBuzz, libpng and coffer and are built with `--enable-bundle` (see [Bundle builds](CONTRIBUTING.md#bundle-builds)).
 
 ```bash
 ./autogen.sh
@@ -64,18 +64,23 @@ Thomas Christensen
 
 portty builds on these projects:
 
+- [coffer](https://github.com/chestso/coffer) — terminal emulation engine: VT parser, grid, scrollback, reflow, inline images and Lottie data (MIT).
 - [SDL3](https://github.com/libsdl-org/SDL) — windowing, input, timers and the GPU renderer (zlib license).
-- [FreeType](https://freetype.org/) — glyph rasterization (FreeType License or GPLv2).
-- [HarfBuzz](https://harfbuzz.github.io/) — text shaping (MIT).
-- [libpng](http://www.libpng.org/pub/png/libpng.html) — PNG decode and encode (libpng License).
+- [FreeType](https://freetype.org/) — glyph rasterization (FreeType License or GPLv2; portty uses the FTL).
+- [HarfBuzz](https://harfbuzz.github.io/) — text shaping (Old MIT; `src/ms-use` under Microsoft's MIT).
+- [libpng](http://www.libpng.org/pub/png/libpng.html) — PNG decode and encode (PNG Reference Library License version 2).
+- [zlib](https://zlib.net/) — compression used by libpng and FreeType (zlib license).
 - [Fontconfig](https://www.freedesktop.org/wiki/Software/fontconfig/) — font discovery on Linux (MIT-style license).
 - [Wayland](https://wayland.freedesktop.org/) (`wayland-client`) — native pointer and drag-and-drop input on Wayland (MIT).
+- [GCC](https://gcc.gnu.org/) — `libstdc++` and `libgcc` runtime, statically linked into Linux bundles (GPLv3 with the GCC Runtime Library Exception).
 - [Microsoft Windows Console / ConPTY](https://github.com/microsoft/terminal) — the pinned OpenConsole bundle in `data/conpty/` for Windows (MIT; third-party notices in [data/conpty/NOTICE.md](data/conpty/NOTICE.md), license in [data/conpty/LICENSE](data/conpty/LICENSE)).
 - [ThorVG](https://github.com/thorvg/thorvg) — vector graphics engine, originally by Samsung Electronics; portty links `thorvg-1` and rasterizes Lottie frames on its CPU canvas (`--disable-lottie` builds without it) (MIT).
 - [QOI](https://github.com/phoboslab/qoi) — "Quite OK Image" format by Dominic Szablewski; the frame recorder's QOI writer uses the single header fetched to `third_party/qoi/` by `scripts/fetch-qoi.sh`, pinned to a commit since upstream has no version tags (MIT).
 - [Textual](https://textual.textualize.io/) — TUI framework used by plotty (MIT).
 - [Dracula](https://draculatheme.com/) — the default 16-color ANSI palette, by Zeno Rocha and contributors (MIT).
 - [Nerd Fonts](https://www.nerdfonts.com/) — codepoint conventions translated by the renderer (MIT).
+
+Full third-party license texts are in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) and [licenses/](licenses/).
 
 ## License
 

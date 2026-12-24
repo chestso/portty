@@ -24,7 +24,7 @@ make check
 make install
 ```
 
-The default build mode is ASan+UBSan (`-O1 -g3`, see below). `--enable-release` selects the optimized build (`-O3 -DNDEBUG`); `--enable-debug` selects unsanitized debug (`-O0 -g3`). When building for Windows (natively or cross-compiling), the default falls back to unsanitized debug because MinGW ships no sanitizers.
+The default build mode is ASan+UBSan (`-O1 -g3`, see below). `--enable-release` selects the optimized build (`-O3 -DNDEBUG`); `--enable-debug` selects unsanitized debug (`-O0 -g3`). `--enable-bundle` links the distribution bundle's dependencies statically (see [Bundle builds](#bundle-builds)). When building for Windows (natively or cross-compiling), the default falls back to unsanitized debug because MinGW ships no sanitizers.
 
 The binary lands at `build/src/portty`; `make install` puts it in `$prefix/bin/portty`.
 
@@ -54,6 +54,30 @@ coffer is found through pkg-config. With coffer installed under `~/.local`, put 
 ThorVG is optional: `configure` enables Lottie when `thorvg-1` is found, and `--disable-lottie` turns it off explicitly.
 
 `scripts/fetch-qoi.sh` downloads the QOI header to `third_party/qoi/` at configure time if it is missing. The pin is a commit hash, not a release. The header is gitignored but listed in `EXTRA_DIST`, so a `make dist` tarball carries it and `configure` never needs the network against a read-only srcdir.
+
+### Bundle builds
+
+`--enable-bundle` is for the distributed binaries. It links SDL3, ThorVG, FreeType, HarfBuzz, libpng and coffer statically — the libraries whose licenses permit it and whose exact versions (SDL3 >= 3.4 in particular) a target system cannot be relied on to provide — plus the C++ runtime for ThorVG (the compiler's `libstdc++.a` and `-static-libgcc`). The **system contract** stays dynamic: glibc, the Vulkan loader and GPU driver, the X11/Wayland client libraries SDL dlopens, fontconfig and the system fonts, and the platform frameworks/DLLs on macOS/Windows.
+
+Fontconfig stays dynamic because it reads the system's `/etc/fonts`, caches and fonts; wayland-client stays dynamic because portty's native Wayland input shares the compositor objects SDL obtained from the system libwayland, and a second statically linked copy must not be mixed with it. On ELF, bundle mode links with `-Wl,--exclude-libs,ALL` so the static FreeType/coffer symbols cannot interpose on the system `libfreetype` that fontconfig loads.
+
+Distro packages usually lack the right static archives or all of them, so the bundle job builds pinned sources with `scripts/build-bundle-deps.sh` into a prefix, builds coffer into the same prefix, and configures portty against it:
+
+```bash
+scripts/build-bundle-deps.sh --prefix "$HOME/.local/bundle-deps"
+(cd ../coffer && ./autogen.sh && mkdir -p build && cd build &&
+  ../configure --prefix="$HOME/.local/bundle-deps" --enable-release &&
+  make -j"$(nproc)" && make install)
+
+cd build
+export PKG_CONFIG_PATH="$HOME/.local/bundle-deps/lib/pkgconfig:$HOME/.local/bundle-deps/lib64/pkgconfig"
+../configure --enable-release --enable-bundle
+make -j"$(nproc)"
+make check
+make dist-portable   # portty-<version>-linux-<arch>-sdl3.tar.gz
+```
+
+Bundle mode rewrites each pkg-config `-lfoo` to the absolute `.a` path when the package's libdir provides it, and errors at configure time when a static archive is missing instead of silently falling back to a shared library. `make dist-portable` on Linux checks the binary's direct `NEEDED` entries and refuses to package one that still links the bundled libraries. On macOS and Windows the existing dylib/DLL bundling still runs for anything that stays shared.
 
 ### Dependencies
 
@@ -88,7 +112,7 @@ Run these from `build/`:
 - `make bear` — produce `compile_commands.json` for clangd
 - `make regen-shaders` — recompile the GPU fragment shaders (glyph coverage, sRGB8 decode) into their committed SPIR-V headers (requires glslangValidator; run it as `make -C build/src regen-shaders`)
 - `make regen-icon` — regenerate the embedded window icon PNG header from the source SVG (requires rsvg-convert; `make -C build/src regen-icon`)
-- `make dist-portable` — Windows-only: stage exe + DLLs + terminfo into a self-contained ZIP
+- `make dist-portable` — stage a self-contained bundle for the current host: a `--enable-bundle` Linux tarball, a macOS `.app` ZIP, or a Windows portable ZIP
 
 `portty_version.h` is a `BUILT_SOURCES` file: the rule runs on every build to track the current git HEAD version, and rewrites the header only when the string changes. It therefore does not exist in a fresh source tree. Besides `PORTTY_VERSION`, it carries the numeric `PORTTY_VERSION_MAJOR`/`MINOR`/`PATCH` that `src/portty.rc` embeds as the Windows `FILEVERSION`/`PRODUCTVERSION` quad; `tests/test_version.c` pins the fields against the string.
 
@@ -102,7 +126,8 @@ Run these from `build/`:
 | `scripts/colr_layers.py`         | Export individual COLR v1 paint layers as PNG (Python fonttools + blackrenderer)                                               |
 | `scripts/pty_record.py`          | Record PTY traffic from a child process (debug feature-detect probes)                                                          |
 | `scripts/build-ucrt64.sh`        | Build natively on Windows (MSYS2 UCRT64)                                                                                       |
-| `scripts/make-dist-zip.sh`       | Assemble a portable Windows ZIP (called by `make dist-portable`)                                                               |
+| `scripts/build-bundle-deps.sh`   | Build the pinned static dependencies (zlib, libpng, FreeType, HarfBuzz, SDL3, ThorVG) for `--enable-bundle`                    |
+| `scripts/make-dist-zip.sh`       | Assemble a portable bundle for Linux, macOS or Windows (called by `make dist-portable`)                                        |
 | `scripts/install-shortcut.ps1`   | Install a Start Menu shortcut for Portty on Windows (called by `make install`)                                                 |
 | `scripts/uninstall-shortcut.ps1` | Uninstall the Start Menu shortcut (called by `make uninstall`)                                                                 |
 | `scripts/wayland-drag-e2e.py`    | End-to-end check that a Wayland drag ends on the button release (drives the real pointer through Mutter's RemoteDesktop D-Bus) |
@@ -278,10 +303,10 @@ When committing a coffer-side fix, stage only the files you touched — never `g
 
 GitHub Actions in `.github/workflows/`:
 
-- `linux.yml` — build and test on Ubuntu 26.04 (ThorVG is built from its pinned source, since the archive has no package)
+- `linux.yml` — build and test on Ubuntu 26.04 (ThorVG is built from its pinned source, since the archive has no package), plus the `bundle` job that builds the static bundle dependencies, tests a `--enable-bundle` portty and uploads the Linux tarball
 - `macos.yml` — build and test on macOS (arm64)
 - `windows.yml` — build and test on Windows (MSYS2/UCRT64)
-- `release.yml` — tag-triggered (`v*`): builds the source tarball and the macOS/Windows ZIPs and publishes the GitHub release
+- `release.yml` — tag-triggered (`v*`): builds the source tarball and the Linux/macOS/Windows bundles and publishes the GitHub release, then verifies the published Linux and macOS assets
 
 Each job checks out coffer from `chestso/coffer`. The pin lives in two places and they must move together: the `ref:` of the coffer checkout step in `.github/workflows/*.yml`, and the minimum in `PKG_CHECK_MODULES([COFFER], [coffer >= X.Y.Z])` in `configure.ac`. Check both rather than trusting a version quoted in a document.
 

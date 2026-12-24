@@ -92,7 +92,7 @@ PORTTY_COMMON_CFLAGS = $(FREETYPE_CFLAGS) $(HARFBUZZ_CFLAGS) \
     $(LIBPNG_CFLAGS) $(COFFER_CFLAGS) $(THORVG_CFLAGS) \
     -I$(top_srcdir)/third_party/qoi
 PORTTY_COMMON_LDADD = $(FREETYPE_LIBS) $(HARFBUZZ_LIBS) \
-    $(LIBPNG_LIBS) $(COFFER_LIBS) $(THORVG_LIBS) -lm
+    $(LIBPNG_LIBS) $(COFFER_LIBS) $(THORVG_LIBS) $(PORTTY_BUNDLE_LIBS) -lm
 
 portty_SOURCES = main.c $(PORTTY_COMMON_SRC) \
     backend_sdl3.c rend_sdl3.c rend_sdl3_atlas.c \

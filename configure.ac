@@ -106,6 +106,17 @@ AC_ARG_ENABLE([release],
   [enable_release=$enableval],
   [enable_release=no])
 
+dnl Bundle mode is for the distributed binaries: it links the libraries whose
+dnl licenses permit static linking and whose exact version a target system
+dnl cannot be relied on to provide, leaving only the system contract (glibc,
+dnl the GPU driver and display stack, fontconfig's data files, and the C
+dnl runtime on macOS) dynamic. See CONTRIBUTING.md.
+AC_ARG_ENABLE([bundle],
+  [AS_HELP_STRING([--enable-bundle],
+    [statically link SDL3, ThorVG, FreeType, HarfBuzz, libpng and coffer for a self-contained bundle])],
+  [enable_bundle=$enableval],
+  [enable_bundle=no])
+
 if test "x$enable_release" = "xyes"; then
   CFLAGS="-O3 -DNDEBUG"
   AC_MSG_NOTICE([Release mode: CFLAGS set to -O3 -DNDEBUG])
@@ -248,6 +259,109 @@ if test "x$host_windows" = "xno" && test "x$host_macos" = "xno"; then
   DEP_FONTCONFIG_VER=$($PKG_CONFIG --modversion fontconfig 2>/dev/null || echo "unknown")
   AC_DEFINE_UNQUOTED([DEP_FONTCONFIG_VERSION], ["$DEP_FONTCONFIG_VER"], [Fontconfig version])
 fi
+
+# Bundle mode: swap the pkg-config libraries that travel with the bundle for
+# their static archives. Fontconfig, wayland-client (which shares its
+# libwayland objects with the copy SDL dlopens) and the platform libraries stay
+# dynamic; glibc is never linked statically.
+PORTTY_BUNDLE_LIBS=
+AM_CONDITIONAL([BUNDLE], [test "x$enable_bundle" = "xyes"])
+if test "x$enable_bundle" = "xyes"; then
+  AC_MSG_NOTICE([Bundle mode: static linking for SDL3, ThorVG, FreeType, HarfBuzz, libpng and coffer])
+
+  dnl Rewrite a module's LIBS to reference static archives by absolute path.
+  dnl Only archives found in the package's own libdir (or a -L it reports)
+  dnl are swapped; system libraries such as -lm, -lpthread and -ldl stay
+  dnl dynamic because glibc's static variants are not part of the contract.
+  portty_bundle_pkg() {
+    portty_pkg="$1"
+    portty_module="$2"
+    portty_search=""
+    portty_libdir=`$PKG_CONFIG --variable=libdir "$portty_pkg" 2>/dev/null || true`
+    portty_prefix=`$PKG_CONFIG --variable=prefix "$portty_pkg" 2>/dev/null || true`
+    test -n "$portty_libdir" && portty_search="$portty_search $portty_libdir"
+    test -n "$portty_prefix" && portty_search="$portty_search $portty_prefix/lib $portty_prefix/lib64"
+    poflag_l=`$PKG_CONFIG --libs-only-L "$portty_pkg" 2>/dev/null || true`
+    for potoken in $poflag_l; do
+      case "$potoken" in
+        -L*) portty_search="$portty_search ${potoken#-L}" ;;
+      esac
+    done
+    portty_libs=`$PKG_CONFIG --static --libs "$portty_pkg" 2>/dev/null` || \
+      AC_MSG_ERROR([--enable-bundle: pkg-config cannot report static libraries for $portty_pkg])
+    portty_out=""
+    portty_static_found=0
+    for potoken in $portty_libs; do
+      case "$potoken" in
+        -l*)
+          portty_name=${potoken#-l}
+          portty_archive=""
+          for portty_dir in $portty_search; do
+            if test -f "$portty_dir/lib$portty_name.a"; then
+              portty_archive="$portty_dir/lib$portty_name.a"
+              break
+            fi
+          done
+          if test -n "$portty_archive"; then
+            portty_out="$portty_out $portty_archive"
+            portty_static_found=1
+          else
+            portty_out="$portty_out $potoken"
+          fi
+          ;;
+        *)
+          portty_out="$portty_out $potoken"
+          ;;
+      esac
+    done
+    if test "$portty_static_found" = 0; then
+      AC_MSG_ERROR([--enable-bundle: no static archive found for $portty_pkg (build it with static support and point PKG_CONFIG_PATH at that prefix)])
+    fi
+    AC_MSG_NOTICE([bundle: $portty_pkg ->$portty_out])
+    eval "${portty_module}_LIBS=\"\$portty_out\""
+  }
+
+  portty_bundle_pkg sdl3 SDL3
+  portty_bundle_pkg freetype2 FREETYPE
+  portty_bundle_pkg harfbuzz HARFBUZZ
+  portty_bundle_pkg libpng LIBPNG
+  portty_bundle_pkg coffer COFFER
+  if test "x$HAVE_THORVG" = "xyes"; then
+    portty_bundle_pkg thorvg-1 THORVG
+  fi
+
+  if test "x$host_macos" = "xno"; then
+    dnl ThorVG is C++ inside its C API; link the C++ runtime statically so
+    dnl the bundle does not need the build host's libstdc++ ABI. Resolve the
+    dnl archive path rather than using -lstdc++: a shared libstdc++.so in the
+    dnl default search path would otherwise win when libstdc++.a is missing.
+    portty_libstdcpp=`$CC -print-file-name=libstdc++.a 2>/dev/null || true`
+    case "$portty_libstdcpp" in
+      /*) ;;
+      *) portty_libstdcpp="" ;;
+    esac
+    if test -z "$portty_libstdcpp" || test ! -f "$portty_libstdcpp"; then
+      AC_MSG_ERROR([--enable-bundle needs a static libstdc++ (install libstdc++-static on Fedora, or libstdc++-dev on Debian/Ubuntu)])
+    fi
+    AC_MSG_NOTICE([bundle: libstdc++ -> $portty_libstdcpp])
+    PORTTY_BUNDLE_LIBS="$portty_libstdcpp -static-libgcc"
+    AC_MSG_CHECKING([whether $CC links $portty_libstdcpp statically])
+    portty_save_libs="$LIBS"
+    LIBS="$LIBS $PORTTY_BUNDLE_LIBS"
+    AC_LINK_IFELSE([AC_LANG_PROGRAM([], [])],
+      [AC_MSG_RESULT([yes])],
+      [AC_MSG_RESULT([no])
+       AC_MSG_ERROR([--enable-bundle cannot link libstdc++ statically])])
+    LIBS="$portty_save_libs"
+  fi
+
+  if test "x$host_windows" = "xno" && test "x$host_macos" = "xno"; then
+    dnl Do not export symbols from the static archives: system fontconfig may
+    dnl load its own libfreetype, and the two copies must not interpose.
+    LDFLAGS="$LDFLAGS -Wl,--exclude-libs,ALL"
+  fi
+fi
+AC_SUBST([PORTTY_BUNDLE_LIBS])
 
 # Generate config.h header
 AC_CONFIG_HEADERS([config.h])

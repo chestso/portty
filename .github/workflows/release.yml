@@ -37,6 +37,12 @@ jobs:
           name: portty-windows-x86_64-sdl3
           path: artifacts/windows-x86_64-sdl3
 
+      - name: Download Linux x86_64 SDL3 bundle
+        uses: actions/download-artifact@v8
+        with:
+          name: portty-linux-x86_64-sdl3
+          path: artifacts/linux-x86_64-sdl3
+
       - name: Download source tarball
         uses: actions/download-artifact@v8
         with:
@@ -51,7 +57,8 @@ jobs:
           set -eu
           v=${GITHUB_REF_NAME#v}
           echo "tag $GITHUB_REF_NAME -> version $v"
-          ls -l artifacts/macos-arm64-sdl3 artifacts/windows-x86_64-sdl3 artifacts/tarball
+          ls -l artifacts/linux-x86_64-sdl3 artifacts/macos-arm64-sdl3 \
+            artifacts/windows-x86_64-sdl3 artifacts/tarball
           test -f "artifacts/tarball/portty-$v.tar.gz" || {
             echo "ERROR: no portty-$v.tar.gz in the tarball artifact" >&2
             exit 1
@@ -62,6 +69,10 @@ jobs:
           }
           test -n "$(ls artifacts/windows-x86_64-sdl3/portty-"$v"-windows-*.zip 2>/dev/null)" || {
             echo "ERROR: the Windows ZIP is not stamped $v" >&2
+            exit 1
+          }
+          test -n "$(ls artifacts/linux-x86_64-sdl3/portty-"$v"-linux-*-sdl3.tar.gz 2>/dev/null)" || {
+            echo "ERROR: the Linux tarball is not stamped $v" >&2
             exit 1
           }
           # The file the tarball carries, not just the name it is wrapped in.
@@ -77,6 +88,7 @@ jobs:
         uses: softprops/action-gh-release@v3
         with:
           files: |
+            artifacts/linux-x86_64-sdl3/portty-*-linux-*-sdl3.tar.gz
             artifacts/macos-arm64-sdl3/portty-*-macos-*-sdl3.zip
             artifacts/windows-x86_64-sdl3/portty-*-windows-*-sdl3.zip
             artifacts/tarball/portty-*.tar.gz
@@ -159,3 +171,66 @@ jobs:
           path: /tmp/portty-gui-smoke.png
           if-no-files-found: error
           retention-days: 14
+
+  # The release asset is what Linux users download, so extract and run the
+  # published tarball, including the direct-NEEDED check that proves the
+  # bundled libraries were linked statically.
+  verify-linux:
+    name: Verify published Linux bundle
+    needs: release
+    runs-on: ubuntu-26.04
+    steps:
+      - name: Download the published Linux bundle
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --pattern 'portty-*-linux-*-sdl3.tar.gz' --dir published
+          archives=(published/portty-*-linux-*-sdl3.tar.gz)
+          test "${#archives[@]}" -eq 1
+
+      - name: Verify the published bundle
+        run: |
+          set -eu
+          package_dir=$(mktemp -d "$RUNNER_TEMP/portty-linux-release.XXXXXX")
+          tar -xzf published/portty-*-linux-*-sdl3.tar.gz -C "$package_dir"
+          stages=("$package_dir"/portty-*/)
+          test "${#stages[@]}" -eq 1
+          stage="${stages[0]}"
+
+          for file in \
+            bin/portty bin/portty.real README-PORTABLE.txt COPYING \
+            share/terminfo/p/portty-256color share/applications/portty.desktop; do
+            test -e "$stage/$file" || {
+              echo "ERROR: bundle is missing $file" >&2
+              exit 1
+            }
+          done
+          if find "$stage" -name '*.so*' -print -quit | grep -q .; then
+            echo "ERROR: the published Linux bundle ships shared libraries" >&2
+            find "$stage" -name '*.so*' >&2
+            exit 1
+          fi
+
+          needed=$(readelf -d "$stage/bin/portty.real" |
+            sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p')
+          if printf '%s\n' "$needed" |
+            grep -E '^(libSDL3|libthorvg|libharfbuzz|libfreetype|libpng|libz\.so|libcoffer|libstdc\+\+|libgcc_s|libatomic)'; then
+            echo "ERROR: the published Linux bundle links bundled libraries dynamically" >&2
+            exit 1
+          fi
+
+          out=$("$stage/bin/portty" --version)
+          echo "  $out"
+          printf '%s\n' "$out" | grep -q "${GITHUB_REF_NAME#v}" || {
+            echo "ERROR: the published bundle does not report ${GITHUB_REF_NAME#v}" >&2
+            exit 1
+          }
+          TERMINFO_DIRS="$stage/share/terminfo" infocmp portty-256color >/dev/null
+
+          cat > "$package_dir/smoke.script" <<'EOF'
+          assert-contains "Hello Linux"
+          quit
+          EOF
+          SDL_VIDEODRIVER=dummy "$stage/bin/portty" -g 80x24 -d "Hello Linux" \
+            -S "$package_dir/smoke.script"

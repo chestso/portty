@@ -2,7 +2,29 @@ SUBDIRS = src data tests
 
 ACLOCAL_AMFLAGS = -I m4
 
-dist_doc_DATA = README.md
+dist_doc_DATA = README.md THIRD-PARTY-NOTICES.md
+
+licensesdir = $(docdir)/licenses
+licenses_DATA = \
+    licenses/coffer.txt \
+    licenses/ConPTY-LICENSE.txt \
+    licenses/ConPTY-NOTICE.txt \
+    licenses/Dracula.txt \
+    licenses/Fontconfig.txt \
+    licenses/FreeType-FTL.txt \
+    licenses/FreeType-LICENSE.txt \
+    licenses/GCC-Runtime-Library-Exception-3.1.txt \
+    licenses/GPL-3.0.txt \
+    licenses/HarfBuzz-ms-use.txt \
+    licenses/HarfBuzz.txt \
+    licenses/libpng.txt \
+    licenses/NerdFonts.txt \
+    licenses/QOI.txt \
+    licenses/SDL3.txt \
+    licenses/Textual.txt \
+    licenses/ThorVG.txt \
+    licenses/Wayland.txt \
+    licenses/zlib.txt
 
 EXTRA_DIST = \
     autogen.sh \
@@ -18,6 +40,7 @@ EXTRA_DIST = \
     TODO.md \
     .clang-format \
     scripts \
+    licenses \
     examples \
     portty-scripts \
     docs \
@@ -99,10 +122,12 @@ verify-conpty:
 	    "$(top_srcdir)/scripts/verify_conpty_bundle.py" --arch "$(CONPTY_ARCH)"; \
 	fi
 
-# Portable ZIP target — on Windows, stages exe + DLLs + terminfo + launcher .cmd
-# into a self-contained ZIP. On macOS, stages a .app bundle with bundled dylibs,
-# terminfo, resources, and Info.plist into a ZIP. The ConPTY prerequisites are
-# no-ops on a non-Windows host (CONPTY_ARCH is empty there).
+# Portable bundle target — on Windows, stages exe + DLLs + terminfo + launcher
+# .cmd into a self-contained ZIP. On macOS, stages a .app bundle with bundled
+# dylibs, terminfo, resources, and Info.plist into a ZIP. On Linux, stages a
+# --enable-bundle build into a relocatable .tar.gz with its launcher, terminfo,
+# desktop entry and icons. The ConPTY prerequisites are no-ops on a non-Windows
+# host (CONPTY_ARCH is empty there).
 .PHONY: dist-portable
 dist-portable: fetch-conpty verify-conpty
 	@sh "$(top_srcdir)/scripts/make-dist-zip.sh" "$(abs_builddir)" "$(top_srcdir)" "$(portty_backend)"
