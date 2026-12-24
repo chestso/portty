@@ -8,8 +8,9 @@
 # them from pinned sources into one prefix. Only archives are installed: a
 # stray .so in the prefix would win over its .a at link time.
 #
-# Fontconfig and the display/Vulkan stack are deliberately not built here;
-# they stay system libraries (see --enable-bundle in configure.ac).
+# Works on Linux, macOS and Windows (MSYS2/UCRT64). Fontconfig, the display
+# stack, the GPU driver and the platform frameworks/runtime stay system
+# libraries (see --enable-bundle in configure.ac).
 #
 # Usage: scripts/build-bundle-deps.sh --prefix DIR [--work DIR] [--jobs N]
 #
@@ -74,6 +75,12 @@ mkdir -p "$PREFIX" "$WORK"
 PREFIX="$(cd "$PREFIX" && pwd)"
 WORK="$(cd "$WORK" && pwd)"
 
+case "$(uname -s)" in
+Darwin) BUNDLE_OS=macos ;;
+MINGW* | MSYS* | CYGWIN*) BUNDLE_OS=windows ;;
+*) BUNDLE_OS=linux ;;
+esac
+
 for tool in curl tar make pkg-config meson ninja cmake git; do
 	if ! command -v "$tool" >/dev/null 2>&1; then
 		echo "ERROR: $tool is required to build the bundle dependencies" >&2
@@ -82,8 +89,16 @@ for tool in curl tar make pkg-config meson ninja cmake git; do
 done
 
 # Position-independent objects: portty is linked as a PIE on most distros.
-CFLAGS="-O2 -fPIC"
-CXXFLAGS="-O2 -fPIC"
+if [ "$BUNDLE_OS" = "windows" ]; then
+	CFLAGS="-O2"
+	CXXFLAGS="-O2"
+	CC="${CC:-gcc}"
+	CXX="${CXX:-g++}"
+	export CC CXX
+else
+	CFLAGS="-O2 -fPIC"
+	CXXFLAGS="-O2 -fPIC"
+fi
 export CFLAGS CXXFLAGS
 
 PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig:$PREFIX/lib64/pkgconfig:$PREFIX/share/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
@@ -103,6 +118,7 @@ fetch() {
 
 echo "==> Bundle dependency prefix: $PREFIX"
 echo "==> Work directory: $WORK"
+echo "==> Host: $BUNDLE_OS"
 
 # ── zlib ────────────────────────────────────────────────────────────
 fetch "https://github.com/madler/zlib/releases/download/v${ZLIB_VERSION}/zlib-${ZLIB_VERSION}.tar.gz" \
@@ -164,7 +180,11 @@ fetch "https://github.com/libsdl-org/SDL/releases/download/release-${SDL3_VERSIO
 	"$WORK/SDL3-${SDL3_VERSION}.tar.gz"
 [ -d "$WORK/SDL3-${SDL3_VERSION}" ] || tar -xf "$WORK/SDL3-${SDL3_VERSION}.tar.gz" -C "$WORK"
 rm -rf "$WORK/sdl3-build"
-cmake -S "$WORK/SDL3-${SDL3_VERSION}" -B "$WORK/sdl3-build" \
+sdl3_extra=""
+if [ "$BUNDLE_OS" = "linux" ]; then
+	sdl3_extra="-DSDL_X11_XSCRNSAVER=OFF -DSDL_X11_XTEST=OFF"
+fi
+cmake -G Ninja -S "$WORK/SDL3-${SDL3_VERSION}" -B "$WORK/sdl3-build" \
 	-DCMAKE_INSTALL_PREFIX="$PREFIX" \
 	-DCMAKE_BUILD_TYPE=Release \
 	-DCMAKE_POSITION_INDEPENDENT_CODE=ON \
@@ -174,7 +194,7 @@ cmake -S "$WORK/SDL3-${SDL3_VERSION}" -B "$WORK/sdl3-build" \
 	-DSDL_AUDIO=OFF -DSDL_JOYSTICK=OFF -DSDL_HAPTIC=OFF \
 	-DSDL_HIDAPI=OFF -DSDL_CAMERA=OFF -DSDL_SENSOR=OFF \
 	-DSDL_POWER=OFF -DSDL_DIALOG=OFF -DSDL_TRAY=OFF \
-	-DSDL_NOTIFICATION=OFF -DSDL_X11_XSCRNSAVER=OFF -DSDL_X11_XTEST=OFF
+	-DSDL_NOTIFICATION=OFF $sdl3_extra
 cmake --build "$WORK/sdl3-build" --parallel "$JOBS"
 cmake --install "$WORK/sdl3-build"
 
@@ -190,8 +210,8 @@ meson setup "$WORK/thorvg-build" "$WORK/thorvg" \
 ninja -C "$WORK/thorvg-build" -j "$JOBS"
 ninja -C "$WORK/thorvg-build" install
 
-# A shared object in the prefix would be picked instead of the archive.
-shared="$(find "$PREFIX/lib" "$PREFIX/lib64" -type f \( -name '*.so' -o -name '*.so.*' -o -name '*.dylib' \) 2>/dev/null || true)"
+# A shared object in the prefix would make the bundle non-static.
+shared="$(find "$PREFIX/lib" "$PREFIX/lib64" -type f \( -name '*.so' -o -name '*.so.*' -o -name '*.dylib' -o -name '*.dll' \) 2>/dev/null || true)"
 if [ -n "$shared" ]; then
 	echo "ERROR: shared libraries were installed into the static prefix:" >&2
 	printf '%s\n' "$shared" >&2

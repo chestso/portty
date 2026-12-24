@@ -265,6 +265,7 @@ fi
 # libwayland objects with the copy SDL dlopens) and the platform libraries stay
 # dynamic; glibc is never linked statically.
 PORTTY_BUNDLE_LIBS=
+WINPTHREAD_LIBS="-lwinpthread"
 AM_CONDITIONAL([BUNDLE], [test "x$enable_bundle" = "xyes"])
 if test "x$enable_bundle" = "xyes"; then
   AC_MSG_NOTICE([Bundle mode: static linking for SDL3, ThorVG, FreeType, HarfBuzz, libpng and coffer])
@@ -330,11 +331,56 @@ if test "x$enable_bundle" = "xyes"; then
     portty_bundle_pkg thorvg-1 THORVG
   fi
 
-  if test "x$host_macos" = "xno"; then
-    dnl ThorVG is C++ inside its C API; link the C++ runtime statically so
-    dnl the bundle does not need the build host's libstdc++ ABI. Resolve the
-    dnl archive path rather than using -lstdc++: a shared libstdc++.so in the
-    dnl default search path would otherwise win when libstdc++.a is missing.
+  if test "x$host_macos" = "xyes"; then
+    dnl ThorVG/HarfBuzz are C++ inside their C APIs; macOS links the system
+    dnl libc++ (part of the OS contract), so name it explicitly because the
+    dnl C compiler driver does not add it for a C main.
+    PORTTY_BUNDLE_LIBS="-lc++"
+  elif test "x$host_windows" = "xyes"; then
+    dnl MinGW's libstdc++.a and libgcc.a travel inside the exe. Resolve the
+    dnl archive paths rather than using -lstdc++, which would pick the
+    dll import library when both exist.
+    portty_libstdcpp=`$CC -print-file-name=libstdc++.a 2>/dev/null || true`
+    portty_winpthread=`$CC -print-file-name=libwinpthread.a 2>/dev/null || true`
+    if test -z "$portty_libstdcpp" || test ! -f "$portty_libstdcpp"; then
+      AC_MSG_ERROR([--enable-bundle needs a static libstdc++ (libstdc++.a) from the MinGW toolchain])
+    fi
+    if test -z "$portty_winpthread" || test ! -f "$portty_winpthread"; then
+      portty_ccpath=`command -v "$CC" 2>/dev/null || true`
+      if test -n "$portty_ccpath"; then
+        portty_ccdir=`dirname "$portty_ccpath"`
+        for portty_candidate in \
+          "$portty_ccdir/../lib/libwinpthread.a" \
+          "$portty_ccdir/../x86_64-w64-mingw32/lib/libwinpthread.a" \
+          "$portty_ccdir"/../lib/gcc/x86_64-w64-mingw32/*/libwinpthread.a; do
+          if test -f "$portty_candidate"; then
+            portty_winpthread="$portty_candidate"
+            break
+          fi
+        done
+      fi
+    fi
+    if test -z "$portty_winpthread" || test ! -f "$portty_winpthread"; then
+      AC_MSG_ERROR([--enable-bundle needs a static libwinpthread (libwinpthread.a) from the MinGW toolchain])
+    fi
+    AC_MSG_NOTICE([bundle: libstdc++ -> $portty_libstdcpp])
+    AC_MSG_NOTICE([bundle: libwinpthread -> $portty_winpthread])
+    PORTTY_BUNDLE_LIBS="$portty_libstdcpp -static-libgcc"
+    WINPTHREAD_LIBS="$portty_winpthread"
+    AC_MSG_CHECKING([whether $CC links $portty_libstdcpp statically])
+    portty_save_libs="$LIBS"
+    LIBS="$LIBS $PORTTY_BUNDLE_LIBS"
+    AC_LINK_IFELSE([AC_LANG_PROGRAM([], [])],
+      [AC_MSG_RESULT([yes])],
+      [AC_MSG_RESULT([no])
+       AC_MSG_ERROR([--enable-bundle cannot link libstdc++ statically])])
+    LIBS="$portty_save_libs"
+  else
+    dnl ThorVG/HarfBuzz are C++ inside their C APIs; link the C++ runtime
+    dnl statically so the bundle does not need the build host's libstdc++ ABI.
+    dnl Resolve the archive path rather than using -lstdc++: a shared
+    dnl libstdc++.so in the default search path would otherwise win when
+    dnl libstdc++.a is missing.
     portty_libstdcpp=`$CC -print-file-name=libstdc++.a 2>/dev/null || true`
     case "$portty_libstdcpp" in
       /*) ;;
@@ -362,6 +408,7 @@ if test "x$enable_bundle" = "xyes"; then
   fi
 fi
 AC_SUBST([PORTTY_BUNDLE_LIBS])
+AC_SUBST([WINPTHREAD_LIBS])
 
 # Generate config.h header
 AC_CONFIG_HEADERS([config.h])

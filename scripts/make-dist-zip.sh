@@ -399,8 +399,9 @@ Quick start:
   2. Drag Portty.app to /Applications (or anywhere).
   3. Double-click Portty.app.
 
-The bundle includes all required dylibs and terminfo. No Homebrew
-or external dependencies needed.
+The bundle includes all required libraries (linked statically when built
+with --enable-bundle) and terminfo. No Homebrew or external dependencies
+needed.
 
 To uninstall:
   Delete Portty.app. Config is stored in ~/Library/Application Support/portty/.
@@ -592,6 +593,11 @@ Portty (Portable)
 
 This is a self-contained build of portty — no MSYS2 installation required.
 
+The link-time dependencies (SDL3, ThorVG, FreeType, HarfBuzz, libpng, zlib,
+coffer and the MinGW runtime when built with --enable-bundle) are statically
+linked into portty.exe; otherwise any non-system DLLs ship next to the
+executables. Only Windows' own DLLs are loaded from System32.
+
 Quick start:
   1. Extract the ZIP anywhere.
   2. Double-click portty.cmd (or porttyw.exe directly).
@@ -775,7 +781,8 @@ Portty (Linux Portable)
 =======================
 
 This is a relocatable Linux build of portty. SDL3, ThorVG, FreeType,
-HarfBuzz, libpng and coffer are linked statically into portty.real.
+HarfBuzz, libpng, zlib, coffer and the C/C++ runtime are linked statically
+into portty.real.
 
 Quick start:
   1. Extract the tarball anywhere.

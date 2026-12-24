@@ -57,11 +57,11 @@ ThorVG is optional: `configure` enables Lottie when `thorvg-1` is found, and `--
 
 ### Bundle builds
 
-`--enable-bundle` is for the distributed binaries. It links SDL3, ThorVG, FreeType, HarfBuzz, libpng and coffer statically — the libraries whose licenses permit it and whose exact versions (SDL3 >= 3.4 in particular) a target system cannot be relied on to provide — plus the C++ runtime for ThorVG (the compiler's `libstdc++.a` and `-static-libgcc`). The **system contract** stays dynamic: glibc, the Vulkan loader and GPU driver, the X11/Wayland client libraries SDL dlopens, fontconfig and the system fonts, and the platform frameworks/DLLs on macOS/Windows.
+`--enable-bundle` is for the distributed binaries and works on Linux, macOS and Windows (MSYS2/UCRT64). It links SDL3, ThorVG, FreeType, HarfBuzz, libpng, zlib and coffer statically — the libraries whose licenses permit it and whose exact versions (SDL3 >= 3.4 in particular) a target system cannot be relied on to provide — plus the C++ runtime and compiler runtime (on Linux/Windows the compiler's `libstdc++.a`, `libwinpthread.a` and `-static-libgcc`; macOS uses the system `libc++`). The **system contract** stays dynamic: glibc (or the macOS/Windows system libraries), the Vulkan/Direct3D 12/Metal GPU stack, the X11/Wayland client libraries SDL dlopens, fontconfig and the system fonts, and the platform frameworks.
 
 Fontconfig stays dynamic because it reads the system's `/etc/fonts`, caches and fonts; wayland-client stays dynamic because portty's native Wayland input shares the compositor objects SDL obtained from the system libwayland, and a second statically linked copy must not be mixed with it. On ELF, bundle mode links with `-Wl,--exclude-libs,ALL` so the static FreeType/coffer symbols cannot interpose on the system `libfreetype` that fontconfig loads.
 
-Distro packages usually lack the right static archives or all of them, so the bundle job builds pinned sources with `scripts/build-bundle-deps.sh` into a prefix, builds coffer into the same prefix, and configures portty against it:
+Distro packages usually lack the right static archives or all of them, so the bundle jobs build pinned sources with `scripts/build-bundle-deps.sh` into a prefix, build coffer into the same prefix, and configure portty against it. The script handles Linux, macOS and Windows (MSYS2/UCRT64):
 
 ```bash
 scripts/build-bundle-deps.sh --prefix "$HOME/.local/bundle-deps"
@@ -77,7 +77,7 @@ make check
 make dist-portable   # portty-<version>-linux-<arch>-sdl3.tar.gz
 ```
 
-Bundle mode rewrites each pkg-config `-lfoo` to the absolute `.a` path when the package's libdir provides it, and errors at configure time when a static archive is missing instead of silently falling back to a shared library. `make dist-portable` on Linux checks the binary's direct `NEEDED` entries and refuses to package one that still links the bundled libraries. On macOS and Windows the existing dylib/DLL bundling still runs for anything that stays shared.
+Bundle mode rewrites each pkg-config `-lfoo` to the absolute `.a` path when the package's libdir provides it, and errors at configure time when a static archive is missing instead of silently falling back to a shared library. `make dist-portable` on Linux checks the binary's direct `NEEDED` entries and refuses to package one that still links the bundled libraries. The macOS and Windows bundle jobs configure with `--enable-bundle` too; their CI verification checks that the macOS `.app` ships no dylibs and the Windows ZIP ships no non-ConPTY DLLs.
 
 ### Dependencies
 
@@ -118,19 +118,19 @@ Run these from `build/`:
 
 ## Helper scripts
 
-| Script                           | Purpose                                                                                                                        |
-| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| `scripts/profile.sh`             | Build with `-pg`, run a benchmark, write `profile-report.txt`                                                                  |
-| `scripts/ref-png.sh T OUT`       | Generate reference PNG of TEXT using hb-view                                                                                   |
-| `scripts/ref-layers.sh T P`      | Export each COLR v1 paint layer as `<P>_layer00.png` etc.                                                                      |
-| `scripts/colr_layers.py`         | Export individual COLR v1 paint layers as PNG (Python fonttools + blackrenderer)                                               |
-| `scripts/pty_record.py`          | Record PTY traffic from a child process (debug feature-detect probes)                                                          |
-| `scripts/build-ucrt64.sh`        | Build natively on Windows (MSYS2 UCRT64)                                                                                       |
-| `scripts/build-bundle-deps.sh`   | Build the pinned static dependencies (zlib, libpng, FreeType, HarfBuzz, SDL3, ThorVG) for `--enable-bundle`                    |
-| `scripts/make-dist-zip.sh`       | Assemble a portable bundle for Linux, macOS or Windows (called by `make dist-portable`)                                        |
-| `scripts/install-shortcut.ps1`   | Install a Start Menu shortcut for Portty on Windows (called by `make install`)                                                 |
-| `scripts/uninstall-shortcut.ps1` | Uninstall the Start Menu shortcut (called by `make uninstall`)                                                                 |
-| `scripts/wayland-drag-e2e.py`    | End-to-end check that a Wayland drag ends on the button release (drives the real pointer through Mutter's RemoteDesktop D-Bus) |
+| Script                           | Purpose                                                                                                                                |
+| -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `scripts/profile.sh`             | Build with `-pg`, run a benchmark, write `profile-report.txt`                                                                          |
+| `scripts/ref-png.sh T OUT`       | Generate reference PNG of TEXT using hb-view                                                                                           |
+| `scripts/ref-layers.sh T P`      | Export each COLR v1 paint layer as `<P>_layer00.png` etc.                                                                              |
+| `scripts/colr_layers.py`         | Export individual COLR v1 paint layers as PNG (Python fonttools + blackrenderer)                                                       |
+| `scripts/pty_record.py`          | Record PTY traffic from a child process (debug feature-detect probes)                                                                  |
+| `scripts/build-ucrt64.sh`        | Build natively on Windows (MSYS2 UCRT64)                                                                                               |
+| `scripts/build-bundle-deps.sh`   | Build the pinned static dependencies (zlib, libpng, FreeType, HarfBuzz, SDL3, ThorVG) for `--enable-bundle` on Linux, macOS or Windows |
+| `scripts/make-dist-zip.sh`       | Assemble a portable bundle for Linux, macOS or Windows (called by `make dist-portable`)                                                |
+| `scripts/install-shortcut.ps1`   | Install a Start Menu shortcut for Portty on Windows (called by `make install`)                                                         |
+| `scripts/uninstall-shortcut.ps1` | Uninstall the Start Menu shortcut (called by `make uninstall`)                                                                         |
+| `scripts/wayland-drag-e2e.py`    | End-to-end check that a Wayland drag ends on the button release (drives the real pointer through Mutter's RemoteDesktop D-Bus)         |
 
 ## Architecture
 
@@ -304,9 +304,9 @@ When committing a coffer-side fix, stage only the files you touched — never `g
 GitHub Actions in `.github/workflows/`:
 
 - `linux.yml` — build and test on Ubuntu 26.04 (ThorVG is built from its pinned source, since the archive has no package), plus the `bundle` job that builds the static bundle dependencies, tests a `--enable-bundle` portty and uploads the Linux tarball
-- `macos.yml` — build and test on macOS (arm64)
-- `windows.yml` — build and test on Windows (MSYS2/UCRT64)
-- `release.yml` — tag-triggered (`v*`): builds the source tarball and the Linux/macOS/Windows bundles and publishes the GitHub release, then verifies the published Linux and macOS assets
+- `macos.yml` — build the static bundle dependencies and test a `--enable-bundle` portty on macOS (arm64), then upload the `.app` ZIP
+- `windows.yml` — build the static bundle dependencies and test a `--enable-bundle` portty on Windows (MSYS2/UCRT64), then upload the portable ZIP
+- `release.yml` — tag-triggered (`v*`): publishes the source tarball and the Linux/macOS/Windows bundles, then verifies the published Linux and macOS assets
 
 Each job checks out coffer from `chestso/coffer`. The pin lives in two places and they must move together: the `ref:` of the coffer checkout step in `.github/workflows/*.yml`, and the minimum in `PKG_CHECK_MODULES([COFFER], [coffer >= X.Y.Z])` in `configure.ac`. Check both rather than trusting a version quoted in a document.
 

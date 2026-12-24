@@ -126,6 +126,9 @@ test_lottie_raster_SOURCES = test_lottie_raster.c $(TEST_COMMON) \
     $(TERM_SOURCES) ../src/lottie_raster.c
 test_lottie_raster_CFLAGS = $(TEST_CFLAGS) $(THORVG_CFLAGS)
 test_lottie_raster_LDADD = $(COFFER_LIBS) $(THORVG_LIBS) $(PORTTY_BUNDLE_LIBS)
+if HOST_WINDOWS
+test_lottie_raster_LDADD += $(WINPTHREAD_LIBS)
+endif
 
 # test_pty_pause depends on POSIX PTY APIs.
 if !HOST_WINDOWS
@@ -230,7 +233,7 @@ test_portty_app_SOURCES = test_portty_app.c $(TEST_COMMON) \
 test_portty_app_CFLAGS = $(TEST_CFLAGS) $(COFFER_CFLAGS) $(THORVG_CFLAGS) -I$(top_builddir)/src \
     -DPORTTY_HOST_SHORTCUT_MACOS=1
 if HOST_WINDOWS
-test_portty_app_LDADD = $(COFFER_LIBS) $(THORVG_LIBS) $(PORTTY_BUNDLE_LIBS) -lshell32 -lbcrypt
+test_portty_app_LDADD = $(COFFER_LIBS) $(THORVG_LIBS) $(PORTTY_BUNDLE_LIBS) -lshell32 -lbcrypt $(WINPTHREAD_LIBS)
 else !HOST_WINDOWS
 test_portty_app_LDADD = $(COFFER_LIBS) $(THORVG_LIBS) $(PORTTY_BUNDLE_LIBS)
 endif

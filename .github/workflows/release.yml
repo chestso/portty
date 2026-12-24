@@ -120,7 +120,16 @@ jobs:
           apps=("$package_dir"/*/Portty.app)
           test "${#apps[@]}" -eq 1
           app="${apps[0]}"
-          for binary in "$app/Contents/MacOS/portty.real" "$app/Contents/Frameworks/"*; do
+          binaries=("$app/Contents/MacOS/portty.real")
+          while IFS= read -r -d '' binary; do
+            binaries+=("$binary")
+          done < <(find "$app/Contents/Frameworks" -type f -print0 2>/dev/null || true)
+          if find "$app/Contents/Frameworks" -type f -print -quit | grep -q .; then
+            echo "ERROR: the published bundle ships shared libraries despite --enable-bundle:" >&2
+            find "$app/Contents/Frameworks" -type f >&2
+            exit 1
+          fi
+          for binary in "${binaries[@]}"; do
             codesign --verify --strict "$binary"
             bad=$(otool -l "$binary" |
               awk '$1 == "cmd" { want = ($2 ~ /^LC_(LOAD|LOAD_WEAK|REEXPORT|LOAD_UPWARD|LAZY_LOAD)_DYLIB$/) }

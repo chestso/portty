@@ -230,8 +230,8 @@ if HOST_WINDOWS
 # -lole32 is COM for the window's AppUserModel property store and -luuid the
 # PKEY_AppUserModel_* keys that propkey.h only defines through INITGUID or this
 # library (backend_sdl3.c); both are how a taskbar pin learns to run porttyw.exe.
-portty_LDADD += -ladvapi32 -lshell32 -ldwmapi -lgdi32 -ldwrite -lwinpthread \
-    -lole32 -luuid -lbcrypt
+portty_LDADD += -ladvapi32 -lshell32 -ldwmapi -lgdi32 -ldwrite \
+    $(WINPTHREAD_LIBS) -lole32 -luuid -lbcrypt
 # Console subsystem, explicitly: `pkg-config --libs sdl3` expands to
 # `-lSDL3 -mwindows`, so leaving -mwindows off the link line is not enough —
 # the dependency puts it back through portty_LDADD. -mconsole wins wherever it

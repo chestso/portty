@@ -47,30 +47,29 @@ jobs:
             libtool
             make
             pkg-config
-            mingw-w64-ucrt-x86_64-freetype
-            mingw-w64-ucrt-x86_64-harfbuzz
-            mingw-w64-ucrt-x86_64-libpng
-            mingw-w64-ucrt-x86_64-sdl3
-            mingw-w64-ucrt-x86_64-thorvg
+            meson
+            ninja
+            cmake
             mingw-w64-ucrt-x86_64-python
             ncurses
             zip
             unzip
             p7zip
             curl
+            xz
 
-      - name: Resolve the coffer install prefix
+      - name: Resolve the bundle prefix
         id: coffer-prefix
         run: |
-          prefix="$(cygpath -m "$HOME/.local")"
-          echo "coffer install prefix: $prefix"
+          prefix="$(cygpath -m "$HOME/bundle-deps")"
+          echo "bundle prefix: $prefix"
           echo "path=$prefix" >> "$(cygpath -u "$GITHUB_OUTPUT")"
 
       - name: Cache coffer install
         id: coffer-cache
         uses: actions/cache@v5
         with:
-          # The prefix ($HOME/.local inside the MSYS2 shell) in host form —
+          # The prefix ($HOME/bundle-deps inside the MSYS2 shell) in host form —
           # actions/cache runs on the host, not in the MSYS2 shell. Resolved
           # in the step above rather than spelled out, because the MSYS2 root
           # moves with setup-msys2's `release` input: the upstream release
@@ -80,31 +79,38 @@ jobs:
           # of recompiled. A stale key (moved MSYS2 root) degrades to a
           # miss+rebuild, never a break.
           path: ${{ steps.coffer-prefix.outputs.path }}
-          key: coffer-install-ucrt64-v0.26.1
+          key: coffer-bundle-ucrt64-v0.26.1
 
-      - name: Build & install coffer
+      - name: Build static bundle dependencies
+        run: |
+          scripts/build-bundle-deps.sh \
+            --prefix "$HOME/bundle-deps" \
+            --work "$HOME/bundle-work" \
+            --jobs "$(nproc)"
+
+      - name: Build & install coffer into the bundle prefix
         if: steps.coffer-cache.outputs.cache-hit != 'true'
         working-directory: coffer
         run: |
           ./autogen.sh
           mkdir build && cd build
-          sh ../configure --prefix="$HOME/.local" --enable-release
+          sh ../configure --prefix="$HOME/bundle-deps" --enable-release
           make -j"$(nproc)"
           make install
 
-      - name: Build portty
+      - name: Build portty with static bundle dependencies
         run: |
           # setup-msys2 does not pass PKG_CONFIG_PATH through to the
           # MSYS2 environment (msys2/setup-msys2#98), and /etc/profile
           # overwrites it on every login shell; export it here so
-          # pkgconf finds the coffer.pc we just installed (from the cache
-          # or the fresh build above). $HOME/.local is a POSIX path
-          # (no drive letter) — a C:/... path here would split on the
+          # pkgconf finds the bundle's coffer.pc and static deps (from the
+          # cache or the fresh build above). $HOME/bundle-deps is a POSIX
+          # path (no drive letter) — a C:/... path here would split on the
           # drive-letter colon and pkg-config would see two bogus dirs.
-          export PKG_CONFIG_PATH="$HOME/.local/lib/pkgconfig:$PKG_CONFIG_PATH"
+          export PKG_CONFIG_PATH="$HOME/bundle-deps/lib/pkgconfig:$HOME/bundle-deps/lib64/pkgconfig:$PKG_CONFIG_PATH"
           ./autogen.sh
           mkdir build && cd build
-          sh ../configure --enable-release
+          sh ../configure --enable-release --enable-bundle
           make -j"$(nproc)"
           # Pre-build the test binaries in parallel HERE, so `make check`
           # below does not compile all 30 of them SERIALly inside the timed
@@ -128,12 +134,12 @@ jobs:
 
       - name: Verify the ConPTY bundle
         run: |
-          export PKG_CONFIG_PATH="$HOME/.local/lib/pkgconfig:$PKG_CONFIG_PATH"
+          export PKG_CONFIG_PATH="$HOME/bundle-deps/lib/pkgconfig:$HOME/bundle-deps/lib64/pkgconfig:$PKG_CONFIG_PATH"
           make -C build verify-conpty
 
       - name: Build the portable ZIP
         run: |
-          export PKG_CONFIG_PATH="$HOME/.local/lib/pkgconfig:$PKG_CONFIG_PATH"
+          export PKG_CONFIG_PATH="$HOME/bundle-deps/lib/pkgconfig:$HOME/bundle-deps/lib64/pkgconfig:$PKG_CONFIG_PATH"
           make -C build dist-portable
 
       - name: Verify extracted portable ZIP
@@ -150,7 +156,11 @@ jobs:
           for file in "$exe" "$launcher" "${stage}portty.cmd" "${stage}README-PORTABLE.txt"; do
             test -f "$file"
           done
-          test -n "$(find "$stage" -maxdepth 1 -iname 'SDL3.dll' -print -quit)"
+          if find "$stage" -maxdepth 1 -iname '*.dll' ! -iname 'conpty.dll' -print -quit | grep -q .; then
+            echo "ERROR: the Windows bundle ships non-ConPTY DLLs despite --enable-bundle:" >&2
+            find "$stage" -maxdepth 1 -iname '*.dll' >&2
+            exit 1
+          fi
 
           # The bundled ConPTY host is loaded at runtime, so the DLL walk above
           # cannot infer it: assert the pinned pair and its VERSION stamp made
