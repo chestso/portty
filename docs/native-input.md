@@ -267,25 +267,7 @@ Pointer handling lives in the funnels in `backend_sdl3.c` —
 1. `tests/test_portty_app.c::test_drag_survives_leaving_the_window` — press,
    drag, leave, re-enter, motion extends the selection, release ends it, later
    motion does not. This is the app-side contract; the backend's decision rule
-   lives in the SDL event loop and is covered end to end instead.
+   lives in the SDL event loop.
 2. `tests/test_uri_list.c` — `text/uri-list` parsing: `file:` forms, comments,
    CR/LF separation, percent escapes, local absolute paths, and rejection of
    remote/non-file/invalid lines.
-3. End to end, no human, verified both ways (it fails with the fix removed):
-   `scripts/wayland-drag-e2e.py`. `Mutter.RemoteDesktop`'s D-Bus drives a real
-   pointer, and the driver closes the loop on portty's own `-v` log, so it
-   needs to know nothing about where the compositor put the window:
-
-   - sweep the pointer with 120 px relative steps until
-     `Pointer entered the window` appears (a huge negative motion first clamps
-     to the top-left corner, which calibrates the origin; deltas are 1:1)
-   - walk up in 30 px steps until `Pointer left the window`: that is the top of
-     the content surface, with libdecor's title bar above it
-   - press, walk up into the title bar, walk back down, release
-   - move a few cells away and `dumpstate`
-   - the selection's `end_row` must still be the release row
-
-   The `-v` log then reads: `left button down`, `Ignore SDL's left-button-up:
-   the platform still has it down`, `Pointer left/entered`, `left button up`,
-   `Native input: ending the drag SDL lost`. It moves the real pointer, so it
-   is not part of `make check`.

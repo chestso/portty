@@ -25,19 +25,19 @@ jobs:
     needs: [build-linux, build-macos, build-windows]
     runs-on: ubuntu-latest
     steps:
-      - name: Download macOS arm64 SDL3 artifact
+      - name: Download macOS arm64 bundle
         uses: actions/download-artifact@v8
         with:
           name: portty-macos-arm64-sdl3
           path: artifacts/macos-arm64-sdl3
 
-      - name: Download Windows x86_64 SDL3 artifact
+      - name: Download Windows x86_64 bundle
         uses: actions/download-artifact@v8
         with:
           name: portty-windows-x86_64-sdl3
           path: artifacts/windows-x86_64-sdl3
 
-      - name: Download Linux x86_64 SDL3 bundle
+      - name: Download Linux x86_64 bundle
         uses: actions/download-artifact@v8
         with:
           name: portty-linux-x86_64-sdl3
@@ -49,40 +49,8 @@ jobs:
           name: portty-source-tarball
           path: artifacts/tarball
 
-      - name: Every artifact carries the tag's own version
-        # Names are stamped from git describe, so a stale artifact from an
-        # earlier run — or a tarball whose `version` file was baked before
-        # the tag — fails here instead of shipping a misnamed release.
-        run: |
-          set -eu
-          v=${GITHUB_REF_NAME#v}
-          echo "tag $GITHUB_REF_NAME -> version $v"
-          ls -l artifacts/linux-x86_64-sdl3 artifacts/macos-arm64-sdl3 \
-            artifacts/windows-x86_64-sdl3 artifacts/tarball
-          test -f "artifacts/tarball/portty-$v.tar.gz" || {
-            echo "ERROR: no portty-$v.tar.gz in the tarball artifact" >&2
-            exit 1
-          }
-          test -n "$(ls artifacts/macos-arm64-sdl3/portty-"$v"-macos-*.zip 2>/dev/null)" || {
-            echo "ERROR: the macOS ZIP is not stamped $v" >&2
-            exit 1
-          }
-          test -n "$(ls artifacts/windows-x86_64-sdl3/portty-"$v"-windows-*.zip 2>/dev/null)" || {
-            echo "ERROR: the Windows ZIP is not stamped $v" >&2
-            exit 1
-          }
-          test -n "$(ls artifacts/linux-x86_64-sdl3/portty-"$v"-linux-*-sdl3.tar.gz 2>/dev/null)" || {
-            echo "ERROR: the Linux tarball is not stamped $v" >&2
-            exit 1
-          }
-          # The file the tarball carries, not just the name it is wrapped in.
-          stamped=$(tar xzf "artifacts/tarball/portty-$v.tar.gz" -O "portty-$v/version" |
-            tr -d '[:space:]')
-          test "$stamped" = "$v" || {
-            echo "ERROR: the tarball's version file says '$stamped', the tag says '$v'" >&2
-            exit 1
-          }
-          echo "  every artifact is stamped $v"
+      - name: Check artifact versions
+        run: scripts/ci-check-release-artifacts.sh "$GITHUB_REF_NAME" artifacts
 
       - name: Create GitHub release
         uses: softprops/action-gh-release@v3
@@ -95,83 +63,24 @@ jobs:
           generate_release_notes: false
           fail_on_unmatched_files: true
 
-  # The release asset is what users download, so test exactly those bytes:
-  # pull the published ZIP back from the release and prove it on a real
-  # arm64 Mac — signatures, bundle-relative edges, the bundled terminfo,
-  # and a rendered frame from the packaged binary.
   verify-macos:
-    name: Verify published macOS asset
+    name: Verify published macOS bundle
     needs: release
     runs-on: macos-latest
     steps:
-      - name: Download the published macOS asset
+      - name: Download published bundle
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
-            --pattern 'portty-*-macos-*-sdl3.zip' --dir published
-          archives=(published/portty-*-macos-*-sdl3.zip)
-          test "${#archives[@]}" -eq 1
+        run: gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --pattern 'portty-*-macos-*-sdl3.zip' --dir published
 
-      - name: Verify the published bundle
+      - name: Verify bundle
         run: |
-          package_dir=$(mktemp -d "$RUNNER_TEMP/portty-release.XXXXXX")
-          ditto -x -k published/portty-*-macos-*-sdl3.zip "$package_dir"
-          apps=("$package_dir"/*/Portty.app)
-          test "${#apps[@]}" -eq 1
-          app="${apps[0]}"
-          binaries=("$app/Contents/MacOS/portty.real")
-          while IFS= read -r -d '' binary; do
-            binaries+=("$binary")
-          done < <(find "$app/Contents/Frameworks" -type f -print0 2>/dev/null || true)
-          if find "$app/Contents/Frameworks" -type f -print -quit | grep -q .; then
-            echo "ERROR: the published bundle ships shared libraries despite --enable-bundle:" >&2
-            find "$app/Contents/Frameworks" -type f >&2
-            exit 1
-          fi
-          for binary in "${binaries[@]}"; do
-            codesign --verify --strict "$binary"
-            bad=$(otool -l "$binary" |
-              awk '$1 == "cmd" { want = ($2 ~ /^LC_(LOAD|LOAD_WEAK|REEXPORT|LOAD_UPWARD|LAZY_LOAD)_DYLIB$/) }
-                   want && $1 == "name" { sub(/^[[:space:]]*name /, ""); sub(/ \(offset [0-9]+\)$/, ""); print; want = 0 }' |
-              grep -vE '^(/usr/lib/|/System/Library/|@loader_path/)' || true)
-            if [ -n "$bad" ]; then
-              echo "ERROR: $binary keeps build-machine references:" >&2
-              printf '%s\n' "$bad" >&2
-              exit 1
-            fi
-          done
-          # The launcher advertises the bundled terminfo through TERMINFO_DIRS, so
-          # a bundle that lost it is incomplete even though it still launches.
-          # tic names the leaf directory after the ncurses build (a wide build
-          # hex-encodes it), so locate the entry rather than assume a path.
-          terminfo_dir="$app/Contents/Resources/share/terminfo"
-          entry=$(find "$terminfo_dir" -type f -name portty-256color -print -quit)
-          if [ -z "$entry" ]; then
-            echo "ERROR: the bundle carries no portty-256color entry; it contains:" >&2
-            find "$terminfo_dir" -print >&2
-            exit 1
-          fi
-          TERMINFO_DIRS="$terminfo_dir" infocmp portty-256color >/dev/null
-          out=$("$app/Contents/MacOS/portty" --version)
-          echo "  $out"
-          printf '%s\n' "$out" | grep -q "${GITHUB_REF_NAME#v}" || {
-            echo "ERROR: the published bundle does not report ${GITHUB_REF_NAME#v}" >&2
-            exit 1
-          }
+          archive=$(ls published/portty-*-macos-*-sdl3.zip)
+          app="$(scripts/ci-verify-macos-bundle.sh "$archive" "$(mktemp -d "$RUNNER_TEMP/portty-release.XXXXXX")" "${GITHUB_REF_NAME#v}")"
           echo "PORTTY_PACKAGED_EXE=$app/Contents/MacOS/portty" >> "$GITHUB_ENV"
 
       - name: Packaged GUI smoke test
-        run: |
-          cat > /tmp/gui-smoke.script <<'EOF'
-          wait 1.5
-          screendump /tmp/portty-gui-smoke.png
-          wait 0.5
-          quit
-          EOF
-          "$PORTTY_PACKAGED_EXE" -v -g 80x24 -d "Hello macOS" -S /tmp/gui-smoke.script
-          test -s /tmp/portty-gui-smoke.png
-          file /tmp/portty-gui-smoke.png
+        run: scripts/ci-gui-smoke.sh "$PORTTY_PACKAGED_EXE" /tmp/portty-gui-smoke.png "Hello macOS"
 
       - name: Upload GUI screenshot
         uses: actions/upload-artifact@v7
@@ -181,65 +90,15 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  # The release asset is what Linux users download, so extract and run the
-  # published tarball, including the direct-NEEDED check that proves the
-  # bundled libraries were linked statically.
   verify-linux:
     name: Verify published Linux bundle
     needs: release
     runs-on: ubuntu-26.04
     steps:
-      - name: Download the published Linux bundle
+      - name: Download published bundle
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
-            --pattern 'portty-*-linux-*-sdl3.tar.gz' --dir published
-          archives=(published/portty-*-linux-*-sdl3.tar.gz)
-          test "${#archives[@]}" -eq 1
+        run: gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --pattern 'portty-*-linux-*-sdl3.tar.gz' --dir published
 
-      - name: Verify the published bundle
-        run: |
-          set -eu
-          package_dir=$(mktemp -d "$RUNNER_TEMP/portty-linux-release.XXXXXX")
-          tar -xzf published/portty-*-linux-*-sdl3.tar.gz -C "$package_dir"
-          stages=("$package_dir"/portty-*/)
-          test "${#stages[@]}" -eq 1
-          stage="${stages[0]}"
-
-          for file in \
-            bin/portty bin/portty.real README-PORTABLE.txt COPYING \
-            share/terminfo/p/portty-256color share/applications/portty.desktop; do
-            test -e "$stage/$file" || {
-              echo "ERROR: bundle is missing $file" >&2
-              exit 1
-            }
-          done
-          if find "$stage" -name '*.so*' -print -quit | grep -q .; then
-            echo "ERROR: the published Linux bundle ships shared libraries" >&2
-            find "$stage" -name '*.so*' >&2
-            exit 1
-          fi
-
-          needed=$(readelf -d "$stage/bin/portty.real" |
-            sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p')
-          if printf '%s\n' "$needed" |
-            grep -E '^(libSDL3|libthorvg|libharfbuzz|libfreetype|libpng|libz\.so|libcoffer|libstdc\+\+|libgcc_s|libatomic)'; then
-            echo "ERROR: the published Linux bundle links bundled libraries dynamically" >&2
-            exit 1
-          fi
-
-          out=$("$stage/bin/portty" --version)
-          echo "  $out"
-          printf '%s\n' "$out" | grep -q "${GITHUB_REF_NAME#v}" || {
-            echo "ERROR: the published bundle does not report ${GITHUB_REF_NAME#v}" >&2
-            exit 1
-          }
-          TERMINFO_DIRS="$stage/share/terminfo" infocmp portty-256color >/dev/null
-
-          cat > "$package_dir/smoke.script" <<'EOF'
-          assert-contains "Hello Linux"
-          quit
-          EOF
-          SDL_VIDEODRIVER=dummy "$stage/bin/portty" -g 80x24 -d "Hello Linux" \
-            -S "$package_dir/smoke.script"
+      - name: Verify bundle
+        run: scripts/ci-verify-linux-bundle.sh "$(ls published/portty-*-linux-*-sdl3.tar.gz)" "${GITHUB_REF_NAME#v}"

@@ -81,12 +81,30 @@ MINGW* | MSYS* | CYGWIN*) BUNDLE_OS=windows ;;
 *) BUNDLE_OS=linux ;;
 esac
 
-for tool in curl tar make pkg-config meson ninja cmake git; do
+tools="curl tar make pkg-config ninja cmake git"
+if [ "$BUNDLE_OS" != "windows" ]; then
+	tools="$tools meson"
+fi
+for tool in $tools; do
 	if ! command -v "$tool" >/dev/null 2>&1; then
 		echo "ERROR: $tool is required to build the bundle dependencies" >&2
 		exit 1
 	fi
 done
+if [ "$BUNDLE_OS" = "windows" ]; then
+	python3 -c 'import mesonbuild' >/dev/null 2>&1 || {
+		echo "ERROR: meson is required in the MinGW Python (pip install meson)" >&2
+		exit 1
+	}
+fi
+
+run_meson() {
+	if [ "$BUNDLE_OS" = "windows" ]; then
+		python3 -m mesonbuild.mesonmain "$@"
+	else
+		meson "$@"
+	fi
+}
 
 # Position-independent objects: portty is linked as a PIE on most distros.
 if [ "$BUNDLE_OS" = "windows" ]; then
@@ -165,7 +183,7 @@ fetch "https://github.com/harfbuzz/harfbuzz/releases/download/${HARFBUZZ_VERSION
 	"$WORK/harfbuzz-${HARFBUZZ_VERSION}.tar.xz"
 [ -d "$WORK/harfbuzz-${HARFBUZZ_VERSION}" ] || tar -xf "$WORK/harfbuzz-${HARFBUZZ_VERSION}.tar.xz" -C "$WORK"
 rm -rf "$WORK/harfbuzz-build"
-meson setup "$WORK/harfbuzz-build" "$WORK/harfbuzz-${HARFBUZZ_VERSION}" \
+run_meson setup "$WORK/harfbuzz-build" "$WORK/harfbuzz-${HARFBUZZ_VERSION}" \
 	--prefix="$PREFIX" --libdir=lib --buildtype=release --default-library=static \
 	--wrap-mode=nodownload \
 	-Dfreetype=enabled -Dglib=disabled -Dgobject=disabled -Dcairo=disabled \
@@ -204,7 +222,7 @@ if [ ! -d "$WORK/thorvg" ]; then
 		https://github.com/thorvg/thorvg.git "$WORK/thorvg"
 fi
 rm -rf "$WORK/thorvg-build"
-meson setup "$WORK/thorvg-build" "$WORK/thorvg" \
+run_meson setup "$WORK/thorvg-build" "$WORK/thorvg" \
 	--prefix="$PREFIX" --libdir=lib --buildtype=release --default-library=static \
 	-Dbindings=capi -Dtests=false -Dloaders=lottie -Dextra=lottie_exp
 ninja -C "$WORK/thorvg-build" -j "$JOBS"

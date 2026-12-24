@@ -18,9 +18,7 @@ the coordinates flowing — the cursor then stops at the window edge instead of
 leaving — but it also takes away the ability to move the pointer out of the
 window during a drag, which is not an acceptable trade.
 
-Guarded by `test_portty_app`'s `test_drag_survives_leaving_the_window`, and end
-to end by `scripts/wayland-drag-e2e.py`, which drives a real pointer through
-Mutter's RemoteDesktop D-Bus.
+Guarded by `test_portty_app`'s `test_drag_survives_leaving_the_window`.
 
 ## NVIDIA: high CPU while an animation plays, from the driver's own polling
 

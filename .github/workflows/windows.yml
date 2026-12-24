@@ -25,7 +25,7 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Checkout coffer (dependency)
+      - name: Checkout coffer
         uses: actions/checkout@v7
         with:
           repository: chestso/coffer
@@ -38,8 +38,6 @@ jobs:
         with:
           msystem: UCRT64
           update: true
-          # mingw-w64-ucrt-x86_64-python is here for the test suite:
-          # tests/test-lottie-arcade.sh skips when python3 is missing.
           install: >-
             base-devel
             git
@@ -60,34 +58,21 @@ jobs:
             curl
             xz
 
-      - name: Resolve the bundle prefix
+      - name: Resolve bundle prefix
         id: coffer-prefix
         run: |
           prefix="$(cygpath -u "$BUNDLE_PREFIX_WIN")"
-          echo "bundle prefix: $prefix"
           echo "path=$(cygpath -m "$prefix")" >> "$(cygpath -u "$GITHUB_OUTPUT")"
 
-      - name: Cache coffer install
+      - name: Cache coffer
         id: coffer-cache
         uses: actions/cache@v5
         with:
-          # The prefix (github.workspace/bundle-deps) in host form —
-          # actions/cache runs on the host, not in the MSYS2 shell. Resolved
-          # in the step above rather than spelled out, because the MSYS2 root
-          # moves with setup-msys2's `release` input: the upstream release
-          # extracts to $RUNNER_TEMP/msys64, the image's copy lives at
-          # C:/msys64. Keyed on the coffer ref + msystem: a pin bump
-          # rebuilds; otherwise the install is restored in seconds instead
-          # of recompiled. A stale key (moved MSYS2 root) degrades to a
-          # miss+rebuild, never a break.
           path: ${{ steps.coffer-prefix.outputs.path }}
           key: coffer-bundle-ucrt64-v0.26.1
 
-      # The MSYS2 meson refuses to run under MSYS Python in a MinGW
-      # environment; install meson into the UCRT64 Python instead.
-      - name: Install meson for the MinGW toolchain
-        run: |
-          python3 -m pip install --no-cache-dir meson==1.12.1
+      - name: Install meson for MinGW Python
+        run: python3 -m pip install --no-cache-dir meson==1.12.1
 
       - name: Build static bundle dependencies
         run: |
@@ -97,7 +82,7 @@ jobs:
             --work "$HOME/bundle-work" \
             --jobs "$(nproc)"
 
-      - name: Build & install coffer into the bundle prefix
+      - name: Build & install coffer
         if: steps.coffer-cache.outputs.cache-hit != 'true'
         working-directory: coffer
         run: |
@@ -108,389 +93,28 @@ jobs:
           make -j"$(nproc)"
           make install
 
-      - name: Build portty with static bundle dependencies
-        run: |
-          # setup-msys2 does not pass PKG_CONFIG_PATH through to the
-          # MSYS2 environment (msys2/setup-msys2#98), and /etc/profile
-          # overwrites it on every login shell; export it here so
-          # pkgconf finds the bundle's coffer.pc and static deps (from the
-          # cache or the fresh build above). cygpath makes the prefix a POSIX
-          # path (no drive letter) — a C:/... path here would split on the
-          # drive-letter colon and pkg-config would see two bogus dirs.
-          export BUNDLE_PREFIX="$(cygpath -u "$BUNDLE_PREFIX_WIN")"
-          export PKG_CONFIG_PATH="$BUNDLE_PREFIX/lib/pkgconfig:$BUNDLE_PREFIX/lib64/pkgconfig:$PKG_CONFIG_PATH"
-          ./autogen.sh
-          mkdir build && cd build
-          sh ../configure --enable-release --enable-bundle
-          make -j"$(nproc)"
-          # Pre-build the test binaries in parallel HERE, so `make check`
-          # below does not compile all 30 of them SERIALly inside the timed
-          # test step. (check_PROGRAMS is a tests/ subdir target — the root
-          # `make -j` above does not descend.)
-          make -j"$(nproc)" -C tests check-programs
+      - name: Build portty bundle
+        run: scripts/ci-build-portty-windows.sh
 
       - name: Run tests
         run: make -C build check
 
-      # The automake harness keeps the failing test's output in its own log
-      # file, so a red "make check" says nothing about what went wrong.
       - name: Show test logs
         if: failure()
+        run: scripts/ci-show-test-logs.sh build/tests
+
+      - name: Verify bundle
         run: |
-          cat build/tests/test-suite.log || true
-          for f in build/tests/test_*.log; do
-            echo "=== $f"
-            cat "$f"
-          done
+          archive=$(ls portty-*-windows-*-sdl3.zip)
+          scripts/ci-verify-windows-bundle.sh "$archive" "$(mktemp -d)"
 
-      - name: Verify the ConPTY bundle
-        run: |
-          export BUNDLE_PREFIX="$(cygpath -u "$BUNDLE_PREFIX_WIN")"
-          export PKG_CONFIG_PATH="$BUNDLE_PREFIX/lib/pkgconfig:$BUNDLE_PREFIX/lib64/pkgconfig:$PKG_CONFIG_PATH"
-          make -C build verify-conpty
+      - name: Packaged stdio tests
+        run: scripts/ci-windows-stdio-tests.sh "$PORTTY_PACKAGED_EXE" "$PORTTY_PACKAGED_LAUNCHER"
 
-      - name: Build the portable ZIP
-        run: |
-          export BUNDLE_PREFIX="$(cygpath -u "$BUNDLE_PREFIX_WIN")"
-          export PKG_CONFIG_PATH="$BUNDLE_PREFIX/lib/pkgconfig:$BUNDLE_PREFIX/lib64/pkgconfig:$PKG_CONFIG_PATH"
-          make -C build dist-portable
+      - name: Packaged script tests
+        run: scripts/ci-windows-script-tests.sh "$PORTTY_PACKAGED_EXE"
 
-      - name: Verify extracted portable ZIP
-        run: |
-          package_dir=$(mktemp -d)
-          archives=(portty-*-windows-*-sdl3.zip)
-          test "${#archives[@]}" -eq 1
-          unzip -q "${archives[0]}" -d "$package_dir"
-          stages=("$package_dir"/*/)
-          test "${#stages[@]}" -eq 1
-          stage="${stages[0]}"
-          exe="${stage}portty.exe"
-          launcher="${stage}porttyw.exe"
-          for file in "$exe" "$launcher" "${stage}portty.cmd" "${stage}README-PORTABLE.txt"; do
-            test -f "$file"
-          done
-          if find "$stage" -maxdepth 1 -iname '*.dll' ! -iname 'conpty.dll' -print -quit | grep -q .; then
-            echo "ERROR: the Windows bundle ships non-ConPTY DLLs despite --enable-bundle:" >&2
-            find "$stage" -maxdepth 1 -iname '*.dll' >&2
-            exit 1
-          fi
-
-          # The bundled ConPTY host is loaded at runtime, so the DLL walk above
-          # cannot infer it: assert the pinned pair and its VERSION stamp made
-          # it into the ZIP, next to portty.exe.
-          for file in "${stage}conpty.dll" "${stage}OpenConsole.exe" "${stage}VERSION" "${stage}LICENSE" "${stage}NOTICE.md"; do
-            test -f "$file"
-          done
-          packaged_conpty=$(sed -n 's/^version=//p' "${stage}VERSION")
-          pinned_conpty=$(sed -n 's/^CONPTY_VERSION=//p' data/conpty/conpty.lock)
-          if [ -z "$packaged_conpty" ] || [ "$packaged_conpty" != "$pinned_conpty" ]; then
-            echo "ERROR: packaged ConPTY $packaged_conpty does not match the pin $pinned_conpty" >&2
-            exit 1
-          fi
-          packaged_arch=$(sed -n 's/^arch=//p' "${stage}VERSION")
-          case "$(uname -m)" in
-          x86_64 | amd64) want_arch=x64 ;;
-          aarch64 | arm64) want_arch=arm64 ;;
-          *) want_arch=unknown ;;
-          esac
-          if [ "$packaged_arch" != "$want_arch" ]; then
-            echo "ERROR: packaged ConPTY arch $packaged_arch does not match $want_arch" >&2
-            exit 1
-          fi
-
-          # The two-binary split is a PE-subsystem decision: portty.exe must be
-          # CUI (cmd waits for it, reports its status, keeps pipe/redirect
-          # handles intact) and porttyw.exe GUI (no console window for the
-          # windowed entry points). SDL3's pkg-config injects -mwindows, so the
-          # app's console subsystem rests on the explicit -mconsole winning over
-          # it — assert the field instead of trusting the link line.
-          # objdump prints e.g. "Subsystem               00000003        (Windows CUI)".
-          subsystem() { objdump -p "$1" | awk '/^Subsystem/ { print $2; exit }'; }
-          app_subsystem=$(subsystem "$exe")
-          launcher_subsystem=$(subsystem "$launcher")
-          if [ "$app_subsystem" != "00000003" ]; then
-            echo "ERROR: portty.exe is not a console-subsystem binary (got $app_subsystem)" >&2
-            exit 1
-          fi
-          if [ "$launcher_subsystem" != "00000002" ]; then
-            echo "ERROR: porttyw.exe is not a GUI-subsystem binary (got $launcher_subsystem)" >&2
-            exit 1
-          fi
-
-          # The taskbar half of the split. A pin made from a running window is a
-          # shortcut that runs the process image — console-subsystem portty.exe —
-          # unless the window names a relaunch command, and the pinned button
-          # only stacks with the running terminal when both carry the same
-          # AppUserModelID. So portty.exe has to name porttyw.exe as its
-          # relaunch command, and both binaries have to claim the one ID from
-          # src/portty_appmodel.h; these wide strings are the part of that
-          # contract a packaged bundle can be checked for.
-          # `strings -e l` split wide strings; -x keeps it from matching a
-          # neighbouring literal that merely contains the ID.
-          check_wide_string() {
-            binary="$1"
-            label="$2"
-            literal="$3"
-            if ! strings -e l "$binary" | grep -qx "$literal"; then
-              echo "ERROR: $label carries no \"$literal\"" >&2
-              exit 1
-            fi
-          }
-          check_wide_string "$exe" portty.exe 'Chestso.Portty'
-          check_wide_string "$launcher" porttyw.exe 'Chestso.Portty'
-          check_wide_string "$exe" portty.exe 'porttyw.exe'
-
-          # The launcher advertises the bundled terminfo through TERMINFO_DIRS,
-          # so a bundle that lost it is incomplete even though it still launches.
-          # tic names the leaf directory after the ncurses build (a wide build
-          # hex-encodes it), so locate the entry rather than assume a path.
-          terminfo_dir="${stage}share/terminfo"
-          entry=$(find "$terminfo_dir" -type f -name portty-256color -print -quit)
-          if [ -z "$entry" ]; then
-            echo "ERROR: the bundle carries no portty-256color entry; it contains:" >&2
-            find "$terminfo_dir" -print >&2
-            exit 1
-          fi
-          TERMINFO_DIRS="$terminfo_dir" infocmp portty-256color >/dev/null
-
-          # Windows resolves an executable's imports from its own directory
-          # first, so a PATH holding nothing but System32 proves the bundle is
-          # self-contained: whatever it does not provide has to come from Windows.
-          # System32 has its own timeout.exe, so name the coreutils one outright.
-          timeout_bin=$(command -v timeout)
-          test -n "$timeout_bin"
-          system32="$(cygpath -u "${SYSTEMROOT:-C:\\Windows}")/System32"
-          if ! (cd "$stage" && PATH="$system32" "$timeout_bin" 60 "$exe" --version); then
-            echo "ERROR: the packaged portty.exe did not start with only $system32 on PATH" >&2
-            exit 1
-          fi
-
-          echo "PORTTY_PACKAGED_EXE=$exe" >> "$(cygpath -u "$GITHUB_ENV")"
-          echo "PORTTY_PACKAGED_LAUNCHER=$launcher" >> "$(cygpath -u "$GITHUB_ENV")"
-
-      - name: Packaged CLI stdio matrix
-        run: |
-          exe="$PORTTY_PACKAGED_EXE"
-          launcher="$PORTTY_PACKAGED_LAUNCHER"
-          work=$(mktemp -d)
-
-          # Both binaries have to survive a pipe, a redirect and command
-          # substitution with the version line intact: portty.exe writes to
-          # whatever handles it was given, and the launcher passes the handles it
-          # was given straight on. Attaching a console in-process is what used to
-          # destroy them.
-          check_stdio() {
-            binary="$1"
-            label="$2"
-            if ! "$binary" -V | grep -q '^portty '; then
-              echo "ERROR: $label lost its output when writing to a pipe" >&2
-              return 1
-            fi
-            if ! "$binary" -V > "$work/version.txt"; then
-              echo "ERROR: $label failed when writing to a file" >&2
-              return 1
-            fi
-            if ! grep -q '^portty ' "$work/version.txt"; then
-              echo "ERROR: $label redirected nothing into a file" >&2
-              return 1
-            fi
-            out=$("$binary" -V) || {
-              echo "ERROR: $label failed under command substitution" >&2
-              return 1
-            }
-            case "$out" in
-            portty*) ;;
-            *)
-              echo "ERROR: $label lost its output under command substitution" >&2
-              return 1
-              ;;
-            esac
-          }
-          check_stdio "$exe" portty.exe
-          check_stdio "$launcher" porttyw.exe
-
-          # A bad flag exits nonzero with the usage text, and the status has to
-          # survive the launcher's wait for its child.
-          if "$exe" --no-such-flag >"$work/bad.out" 2>"$work/bad.err"; then
-            echo "ERROR: portty.exe --no-such-flag exited 0" >&2
-            exit 1
-          fi
-          grep -q 'Usage:' "$work/bad.out" "$work/bad.err"
-          if "$launcher" --no-such-flag >/dev/null 2>&1; then
-            echo "ERROR: porttyw.exe --no-such-flag exited 0" >&2
-            exit 1
-          fi
-
-          # cmd only waits for a console-subsystem child and only then reports
-          # its status — the reason portty.exe is CUI at all. In a batch file
-          # the version line therefore precedes the echoed status, and
-          # %errorlevel% is portty's own rather than the launcher's. cmd needs
-          # native paths.
-          win_exe=$(cygpath -w "$exe")
-          win_launcher=$(cygpath -w "$launcher")
-          {
-            printf '@echo off\r\n'
-            printf '"%s" -V\r\n' "$win_exe"
-            printf 'echo APP_EXIT:%%errorlevel%%\r\n'
-            printf '"%s" --no-such-flag >nul 2>nul\r\n' "$win_launcher"
-            printf 'echo LAUNCHER_BADFLAG_EXIT:%%errorlevel%%\r\n'
-          } >"$work/status.bat"
-          cmd_out=$(cd "$work" && cmd //c "$(cygpath -w "$work/status.bat")")
-          printf '%s\n' "$cmd_out"
-          printf '%s\n' "$cmd_out" | grep -q '^portty ' ||
-            { echo "ERROR: cmd lost portty.exe's output" >&2; exit 1; }
-          printf '%s\n' "$cmd_out" | grep -q '^APP_EXIT:0' ||
-            { echo "ERROR: cmd saw the wrong status for portty.exe -V" >&2; exit 1; }
-          printf '%s\n' "$cmd_out" | grep -q '^LAUNCHER_BADFLAG_EXIT:1' ||
-            { echo "ERROR: the launcher did not propagate a nonzero status to cmd" >&2; exit 1; }
-
-          # The bundled portty.cmd is the "double-click this" entry point, so it
-          # has to reach the launcher and hand back portty's own status. Driving
-          # it from a batch file keeps %errorlevel% readable (delayed expansion
-          # and `cmd /c "a & b"` both bite here), and it catches a packaging
-          # regression in the script's line endings: cmd parses `::` comments in
-          # an LF-only batch file as commands.
-          win_cmd="${win_launcher%porttyw.exe}portty.cmd"
-          {
-            printf '@echo off\r\n'
-            printf 'call "%s" -V\r\n' "$win_cmd"
-            printf 'echo PORTTY_CMD_EXIT:%%errorlevel%%\r\n'
-            printf 'call "%s" --no-such-flag >nul 2>nul\r\n' "$win_cmd"
-            printf 'echo PORTTY_CMD_BADFLAG_EXIT:%%errorlevel%%\r\n'
-          } >"$work/porttycmd.bat"
-          cmd_out=$(cd "$work" && cmd //c "$(cygpath -w "$work/porttycmd.bat")")
-          printf '%s\n' "$cmd_out"
-          printf '%s\n' "$cmd_out" | grep -q '^portty ' ||
-            { echo "ERROR: the bundled portty.cmd produced no version line" >&2; exit 1; }
-          printf '%s\n' "$cmd_out" | grep -q '^PORTTY_CMD_EXIT:0' ||
-            { echo "ERROR: the bundled portty.cmd did not report portty's status" >&2; exit 1; }
-          printf '%s\n' "$cmd_out" | grep -q '^PORTTY_CMD_BADFLAG_EXIT:1' ||
-            { echo "ERROR: the bundled portty.cmd reported success for a bad flag" >&2; exit 1; }
-
-          rm -rf "$work"
-
-      - name: Packaged GUI smoke test (selection drag)
-        run: |
-          mkdir -p build/smoke
-          rm -f build/smoke/child_ran.txt build/smoke/selection.json
-          cat > build/smoke/select.script <<'EOF'
-          wait 2.0
-          sendln echo SMOKE_MARKER_OK > build/smoke/child_ran.txt
-          wait 2.5
-          mousemove 20 40
-          mousedown 20 40
-          mousemove 200 40
-          mousemove 200 60
-          mouseup 200 60
-          wait 0.3
-          dumpstate build/smoke/selection.json
-          quit
-          EOF
-          "$PORTTY_PACKAGED_EXE" -S build/smoke/select.script
-          # The child must have run, and the drag must have reached the dump:
-          # pausing the PTY for a selection must not end the session.
-          grep -q SMOKE_MARKER_OK build/smoke/child_ran.txt
-          test -s build/smoke/selection.json
-          grep -q '"selection": {' build/smoke/selection.json
-
-      - name: Script exit status
-        run: |
-          mkdir -p build/smoke
-          cat > build/smoke/pass.script <<'EOF'
-          assert-contains "Hello Windows"
-          quit
-          EOF
-          cat > build/smoke/fail.script <<'EOF'
-          assert-contains "definitely-not-there"
-          EOF
-          work="$PWD/build/smoke"
-          exe_win=$(cygpath -w "$PORTTY_PACKAGED_EXE")
-          {
-            printf '@echo off\r\n'
-            printf '"%s" -d "Hello Windows" -S "%s" >nul 2>nul\r\n' "$exe_win" "$(cygpath -w "$work/pass.script")"
-            printf 'echo PASS_EXIT:%%errorlevel%%\r\n'
-            printf '"%s" -d "Hello Windows" -S "%s" >nul 2>nul\r\n' "$exe_win" "$(cygpath -w "$work/fail.script")"
-            printf 'echo FAIL_EXIT:%%errorlevel%%\r\n'
-            printf '"%s" -d "Hello Windows" -S "%s" >nul 2>nul\r\n' "$exe_win" "$(cygpath -w "$work/no-such.script")"
-            printf 'echo LOAD_EXIT:%%errorlevel%%\r\n'
-          } >"$work/status.bat"
-          cmd_out=$(cmd //c "$(cygpath -w "$work/status.bat")")
-          printf '%s\n' "$cmd_out"
-          printf '%s\n' "$cmd_out" | grep -q '^PASS_EXIT:0' ||
-            { echo "ERROR: a passing script exited nonzero" >&2; exit 1; }
-          printf '%s\n' "$cmd_out" | grep -q '^FAIL_EXIT:1' ||
-            { echo "ERROR: a failed script did not exit 1" >&2; exit 1; }
-          printf '%s\n' "$cmd_out" | grep -q '^LOAD_EXIT:1' ||
-            { echo "ERROR: a missing script did not exit 1" >&2; exit 1; }
-
-      - name: Script observes the child exit
-        run: |
-          # `-e` turns a nonzero portty exit into a silent step abort, and a
-          # step that dies without a word says nothing about why. Trace the
-          # script's commands, print a boundary around each app run, and dump
-          # the app's log when anything fails.
-          set -x
-          trap 'rc=$?; echo "STEP END rc=$rc" >&2' EXIT
-          cat > build/smoke/await.script <<'EOF'
-          wait 1.0
-          sendln exit 7
-          await-exit 5
-          assert-exit 7
-          dumpstate build/smoke/await-exit.json
-          quit
-          EOF
-          # `-e` would abort the step on portty's nonzero exit before the log
-          # is printed, which is exactly the failure worth reading: capture the
-          # status and dump the log instead.
-          for i in $(seq 1 10); do
-            rm -f build/smoke/await-exit.json
-            rc=0
-            echo "RUN $i START" >&2
-            "$PORTTY_PACKAGED_EXE" -g 80x24 -v -S build/smoke/await.script \
-              >build/smoke/await-exit.log 2>&1 || rc=$?
-            echo "RUN $i END rc=$rc" >&2
-            if [ "$rc" -ne 0 ]; then
-              echo "ERROR: portty exited $rc (run $i)" >&2
-              cat build/smoke/await-exit.log >&2
-              exit 1
-            fi
-            grep -q "await-exit: child exited with 7" build/smoke/await-exit.log ||
-              { echo "ERROR: await-exit did not see the child exit (run $i)" >&2; cat build/smoke/await-exit.log >&2; exit 1; }
-            grep -q "OK: child exit status 7" build/smoke/await-exit.log ||
-              { echo "ERROR: assert-exit did not run (run $i)" >&2; cat build/smoke/await-exit.log >&2; exit 1; }
-            test -s build/smoke/await-exit.json ||
-              { echo "ERROR: the script stopped before the dump (run $i)" >&2; exit 1; }
-          done
-
-          # The same, with a selection pause holding the PTY reader: the
-          # SIGCHLD pipe is still watched, so await-exit must resolve.
-          cat > build/smoke/pause.script <<'EOF'
-          wait 1.0
-          mousemove 20 40
-          mousedown 20 40
-          sendln exit 7
-          mousemove 200 60
-          await-exit 5
-          assert-exit 7
-          mouseup 200 60
-          quit
-          EOF
-          for i in $(seq 1 5); do
-            rc=0
-            echo "PAUSE RUN $i START" >&2
-            "$PORTTY_PACKAGED_EXE" -g 80x24 -v -S build/smoke/pause.script \
-              >build/smoke/await-pause.log 2>&1 || rc=$?
-            echo "PAUSE RUN $i END rc=$rc" >&2
-            if [ "$rc" -ne 0 ]; then
-              echo "ERROR: portty exited $rc while paused (run $i)" >&2
-              cat build/smoke/await-pause.log >&2
-              exit 1
-            fi
-            grep -q "OK: child exit status 7" build/smoke/await-pause.log ||
-              { echo "ERROR: await-exit did not run while paused (run $i)" >&2; cat build/smoke/await-pause.log >&2; exit 1; }
-          done
-
-      - name: Upload build artifact
+      - name: Upload bundle artifact
         uses: actions/upload-artifact@v7
         with:
           name: portty-windows-x86_64-sdl3

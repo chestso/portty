@@ -49,7 +49,7 @@ The default on POSIX hosts when you do not pass your own `CFLAGS`. To select it 
 
 ### Dependency resolution
 
-coffer is found through pkg-config. With coffer installed under `~/.local`, put `~/.local/lib/pkgconfig` and `~/.local/lib64/pkgconfig` on `PKG_CONFIG_PATH` (distributions differ on `lib` vs `lib64`). For Windows builds see `scripts/build-ucrt64.sh` and the platform notes below.
+coffer is found through pkg-config. With coffer installed under `~/.local`, put `~/.local/lib/pkgconfig` and `~/.local/lib64/pkgconfig` on `PKG_CONFIG_PATH` (distributions differ on `lib` vs `lib64`). For Windows builds see the platform notes below.
 
 ThorVG is optional: `configure` enables Lottie when `thorvg-1` is found, and `--disable-lottie` turns it off explicitly.
 
@@ -120,17 +120,11 @@ Run these from `build/`:
 
 | Script                           | Purpose                                                                                                                                |
 | -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| `scripts/profile.sh`             | Build with `-pg`, run a benchmark, write `profile-report.txt`                                                                          |
-| `scripts/ref-png.sh T OUT`       | Generate reference PNG of TEXT using hb-view                                                                                           |
-| `scripts/ref-layers.sh T P`      | Export each COLR v1 paint layer as `<P>_layer00.png` etc.                                                                              |
-| `scripts/colr_layers.py`         | Export individual COLR v1 paint layers as PNG (Python fonttools + blackrenderer)                                                       |
-| `scripts/pty_record.py`          | Record PTY traffic from a child process (debug feature-detect probes)                                                                  |
-| `scripts/build-ucrt64.sh`        | Build natively on Windows (MSYS2 UCRT64)                                                                                               |
 | `scripts/build-bundle-deps.sh`   | Build the pinned static dependencies (zlib, libpng, FreeType, HarfBuzz, SDL3, ThorVG) for `--enable-bundle` on Linux, macOS or Windows |
+| `scripts/ci-*.sh`                | CI helpers used by the workflows: dependency install, bundle verification, smoke tests and release checks                              |
 | `scripts/make-dist-zip.sh`       | Assemble a portable bundle for Linux, macOS or Windows (called by `make dist-portable`)                                                |
 | `scripts/install-shortcut.ps1`   | Install a Start Menu shortcut for Portty on Windows (called by `make install`)                                                         |
 | `scripts/uninstall-shortcut.ps1` | Uninstall the Start Menu shortcut (called by `make uninstall`)                                                                         |
-| `scripts/wayland-drag-e2e.py`    | End-to-end check that a Wayland drag ends on the button release (drives the real pointer through Mutter's RemoteDesktop D-Bus)         |
 
 ## Architecture
 
@@ -338,15 +332,7 @@ coffer is not in the official pacman repo — build and install it separately (`
 
 #### Building
 
-The easiest way is the helper script, which can be run from any shell (git-bash, cmd, PowerShell, or an MSYS2 shell). It re-execs into a real MSYS2 UCRT64 shell, applies the `sh` workaround (see below), and runs the full build. It assumes the prerequisites are already installed:
-
-```bash
-./scripts/build-ucrt64.sh            # autoreconf + configure + make + check
-./scripts/build-ucrt64.sh --install  # build, then make install
-./scripts/build-ucrt64.sh --enable-release  # extra args forwarded to configure
-```
-
-Or build manually from a UCRT64 shell:
+From a UCRT64 shell:
 
 ```bash
 ./autogen.sh   # or: aclocal && autoheader && automake && autoconf
@@ -366,7 +352,7 @@ On some MSYS2 installs (notably scoop-managed), `/usr/bin/sh` and `/usr/bin/bash
 libtoolize: error: $pkgauxdir is not a directory: '/ucrt64/share/libtool/build-aux'
 ```
 
-`build-ucrt64.sh` applies the workaround automatically. To do it manually, shadow `sh` with a bash copy earlier on `PATH` before running `autoreconf`:
+Shadow `sh` with a bash copy earlier on `PATH` before running `autoreconf`:
 
 ```bash
 FIXSH=$(mktemp -d /tmp/portty-fixsh.XXXXXX)

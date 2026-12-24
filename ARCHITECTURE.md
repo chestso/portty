@@ -660,8 +660,7 @@ with it.
 and end time, the sample time, locked or not, the miss count, whether it was a
 held present, and the frame each playing animation showed).
 `scripts/pace-report.sh file` turns that into a histogram of how many
-refreshes each frame stayed. `scripts/pace-lottie.py` writes a test animation
-and the debug script that plays it. `PORTTY_PACE_FREE=1` forces the free-running
+refreshes each frame stayed. `PORTTY_PACE_FREE=1` forces the free-running
 mode. The diagnostics report has a `lottie pacing` row. The `present-held`
 script command re-presents the cached scene, for checking that a held frame is
 byte-identical to the frame it repeats.

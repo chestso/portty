@@ -18,7 +18,7 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Checkout coffer (dependency)
+      - name: Checkout coffer
         uses: actions/checkout@v7
         with:
           repository: chestso/coffer
@@ -27,45 +27,15 @@ jobs:
           fetch-depth: 0
 
       - name: Install dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            build-essential \
-            autoconf \
-            automake \
-            libtool \
-            make \
-            pkg-config \
-            libfreetype6-dev \
-            libharfbuzz-dev \
-            libpng-dev \
-            libfontconfig1-dev \
-            libx11-dev \
-            libxi-dev \
-            libxcursor-dev \
-            libgl-dev \
-            libncurses-dev \
-            libsdl3-dev \
-            meson \
-            ninja-build \
-            curl
+        run: scripts/ci-install-linux-deps.sh test
 
-      # Ubuntu 26.04 has no ThorVG package (the source only lands in the
-      # archive with 26.10), and Lottie rasterization needs thorvg-1 >= 1.0.
-      # Build the pinned upstream release here so the Linux job compiles and
-      # tests Lottie like macOS (Homebrew) and Windows (MSYS2) do, instead of
-      # configure quietly turning it off.
       - name: Build & install ThorVG
         run: |
           git clone --depth 1 --branch v1.0.6 https://github.com/thorvg/thorvg.git
-          meson setup thorvg/build thorvg \
-            --prefix=/usr/local \
-            -Dbindings=capi \
-            -Dtests=false
+          meson setup thorvg/build thorvg --prefix=/usr/local -Dbindings=capi -Dtests=false
           ninja -C thorvg/build
           sudo ninja -C thorvg/build install
           sudo ldconfig
-          pkg-config --modversion thorvg-1
 
       - name: Build & install coffer
         working-directory: coffer
@@ -86,21 +56,10 @@ jobs:
       - name: Run tests
         run: make -C build check
 
-      # The automake harness keeps the failing test's output in its own log
-      # file, so a red "make check" says nothing about what went wrong — a
-      # shell test that timed out reads as a bare "FAIL: test-drop.sh" with
-      # no clue which wait-for the run died on.
       - name: Show test logs
         if: failure()
-        run: |
-          cat build/tests/test-suite.log || true
-          for f in build/tests/test_*.log; do
-            echo "=== $f"
-            cat "$f"
-          done
+        run: scripts/ci-show-test-logs.sh build/tests
 
-      # Keep the same logs as an artifact too: a long test log can push the
-      # step output past what the live log view retains.
       - name: Upload test logs
         if: failure()
         uses: actions/upload-artifact@v7
@@ -132,7 +91,7 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Checkout coffer (dependency)
+      - name: Checkout coffer
         uses: actions/checkout@v7
         with:
           repository: chestso/coffer
@@ -140,44 +99,8 @@ jobs:
           path: coffer
           fetch-depth: 0
 
-      - name: Install bundle dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            build-essential \
-            autoconf \
-            automake \
-            libtool \
-            make \
-            pkg-config \
-            meson \
-            ninja-build \
-            cmake \
-            curl \
-            ca-certificates \
-            git \
-            xz-utils \
-            tar \
-            gzip \
-            libncurses-dev \
-            python3 \
-            libfontconfig1-dev \
-            libwayland-dev \
-            wayland-protocols \
-            libx11-dev \
-            libxext-dev \
-            libxrandr-dev \
-            libxrender-dev \
-            libxfixes-dev \
-            libxcursor-dev \
-            libxi-dev \
-            libxkbcommon-dev \
-            libgl-dev \
-            libegl-dev \
-            libdrm-dev \
-            libdecor-0-dev \
-            libdbus-1-dev \
-            libibus-1.0-dev
+      - name: Install dependencies
+        run: scripts/ci-install-linux-deps.sh bundle
 
       - name: Build static bundle dependencies
         run: |
@@ -186,7 +109,7 @@ jobs:
             --work "$RUNNER_TEMP/portty-bundle-work" \
             --jobs "$(nproc)"
 
-      - name: Build & install coffer into the bundle prefix
+      - name: Build & install coffer
         working-directory: coffer
         run: |
           ./autogen.sh
@@ -195,7 +118,7 @@ jobs:
           make -j"$(nproc)"
           make install
 
-      - name: Build portty with static bundle dependencies
+      - name: Build portty bundle
         run: |
           ./autogen.sh
           mkdir build-bundle && cd build-bundle
@@ -204,53 +127,10 @@ jobs:
           make check
           make dist-portable
 
-      - name: Verify extracted Linux bundle
-        run: |
-          package_dir="$RUNNER_TEMP/portty-package"
-          rm -rf "$package_dir"
-          mkdir -p "$package_dir"
-          archives=(portty-*-linux-*-sdl3.tar.gz)
-          test "${#archives[@]}" -eq 1
-          tar -xzf "${archives[0]}" -C "$package_dir"
-          stages=("$package_dir"/portty-*/)
-          test "${#stages[@]}" -eq 1
-          stage="${stages[0]}"
+      - name: Verify bundle
+        run: scripts/ci-verify-linux-bundle.sh "$(ls portty-*-linux-*-sdl3.tar.gz)"
 
-          for file in \
-            bin/portty bin/portty.real README-PORTABLE.txt COPYING \
-            share/terminfo/p/portty-256color share/applications/portty.desktop; do
-            test -e "$stage/$file" || {
-              echo "ERROR: bundle is missing $file" >&2
-              exit 1
-            }
-          done
-          if find "$stage" -name '*.so*' -print -quit | grep -q .; then
-            echo "ERROR: the Linux bundle ships shared libraries" >&2
-            find "$stage" -name '*.so*' >&2
-            exit 1
-          fi
-
-          # Only the system contract may appear in the binary's direct NEEDED
-          # list; the bundled dependencies must be linked into portty.real.
-          needed=$(readelf -d "$stage/bin/portty.real" |
-            sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p')
-          if printf '%s\n' "$needed" |
-            grep -E '^(libSDL3|libthorvg|libharfbuzz|libfreetype|libpng|libz\.so|libcoffer|libstdc\+\+|libgcc_s|libatomic)'; then
-            echo "ERROR: the Linux bundle still links bundled libraries dynamically" >&2
-            exit 1
-          fi
-
-          "$stage/bin/portty" --version
-          TERMINFO_DIRS="$stage/share/terminfo" infocmp portty-256color >/dev/null
-
-          cat > "$package_dir/smoke.script" <<'EOF'
-          assert-contains "Hello Linux"
-          quit
-          EOF
-          SDL_VIDEODRIVER=dummy "$stage/bin/portty" -g 80x24 -d "Hello Linux" \
-            -S "$package_dir/smoke.script"
-
-      - name: Upload Linux bundle artifact
+      - name: Upload bundle artifact
         uses: actions/upload-artifact@v7
         with:
           name: portty-linux-x86_64-sdl3
