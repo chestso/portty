@@ -25,6 +25,9 @@ jobs:
     needs: [build-linux, build-macos, build-windows]
     runs-on: ubuntu-latest
     steps:
+      - name: Checkout portty
+        uses: actions/checkout@v7
+
       - name: Download macOS arm64 bundle
         uses: actions/download-artifact@v8
         with:
@@ -68,6 +71,9 @@ jobs:
     needs: release
     runs-on: macos-latest
     steps:
+      - name: Checkout portty
+        uses: actions/checkout@v7
+
       - name: Download published bundle
         env:
           GH_TOKEN: ${{ github.token }}
@@ -95,6 +101,9 @@ jobs:
     needs: release
     runs-on: ubuntu-26.04
     steps:
+      - name: Checkout portty
+        uses: actions/checkout@v7
+
       - name: Download published bundle
         env:
           GH_TOKEN: ${{ github.token }}
