@@ -32,12 +32,27 @@ jobs:
       - name: Install dependencies
         run: scripts/ci-install-linux-deps.sh
 
+      - name: Restore static bundle dependencies
+        id: deps-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ env.BUNDLE_PREFIX }}
+          key: portty-bundle-deps-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/build-bundle-deps.sh') }}
+
       - name: Build static bundle dependencies
+        if: steps.deps-cache.outputs.cache-hit != 'true'
         run: |
           scripts/build-bundle-deps.sh \
             --prefix "$BUNDLE_PREFIX" \
             --work "$RUNNER_TEMP/portty-bundle-work" \
             --jobs "$(nproc)"
+
+      - name: Save static bundle dependencies
+        if: steps.deps-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ env.BUNDLE_PREFIX }}
+          key: ${{ steps.deps-cache.outputs.cache-primary-key }}
 
       - name: Build & install coffer
         working-directory: coffer

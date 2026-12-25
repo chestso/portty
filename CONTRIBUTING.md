@@ -77,6 +77,8 @@ make check
 make dist-portable   # portty-<version>-linux-<arch>-sdl3.tar.gz
 ```
 
+In CI the dependency prefix is cached per OS and architecture, with the cache key hashing `scripts/build-bundle-deps.sh`: changing a version pin or build flag there produces a new key and rebuilds the libraries, while coffer is always built from the pinned checkout.
+
 Bundle mode rewrites each pkg-config `-lfoo` to the absolute `.a` path when the package's libdir provides it, and errors at configure time when a static archive is missing instead of silently falling back to a shared library. `make dist-portable` on Linux checks the binary's direct `NEEDED` entries and refuses to package one that still links the bundled libraries. The macOS and Windows bundle jobs configure with `--enable-bundle` too; their CI verification checks that the macOS `.app` ships no dylibs and the Windows ZIP ships no non-ConPTY DLLs.
 
 ### Dependencies

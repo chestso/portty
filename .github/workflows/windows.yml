@@ -64,17 +64,19 @@ jobs:
           prefix="$(cygpath -u "$BUNDLE_PREFIX_WIN")"
           echo "path=$(cygpath -m "$prefix")" >> "$(cygpath -u "$GITHUB_OUTPUT")"
 
-      - name: Cache coffer
-        id: coffer-cache
-        uses: actions/cache@v5
+      - name: Restore static bundle dependencies
+        id: deps-cache
+        uses: actions/cache/restore@v6
         with:
           path: ${{ steps.coffer-prefix.outputs.path }}
-          key: coffer-bundle-ucrt64-v0.26.1
+          key: portty-bundle-deps-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/build-bundle-deps.sh') }}
 
       - name: Install meson for MinGW Python
+        if: steps.deps-cache.outputs.cache-hit != 'true'
         run: python3 -m pip install --no-cache-dir meson==1.12.1
 
       - name: Build static bundle dependencies
+        if: steps.deps-cache.outputs.cache-hit != 'true'
         run: |
           export BUNDLE_PREFIX="$(cygpath -u "$BUNDLE_PREFIX_WIN")"
           scripts/build-bundle-deps.sh \
@@ -82,8 +84,14 @@ jobs:
             --work "$HOME/bundle-work" \
             --jobs "$(nproc)"
 
+      - name: Save static bundle dependencies
+        if: steps.deps-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ steps.coffer-prefix.outputs.path }}
+          key: ${{ steps.deps-cache.outputs.cache-primary-key }}
+
       - name: Build & install coffer
-        if: steps.coffer-cache.outputs.cache-hit != 'true'
         working-directory: coffer
         run: |
           export BUNDLE_PREFIX="$(cygpath -u "$BUNDLE_PREFIX_WIN")"
