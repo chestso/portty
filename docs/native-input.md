@@ -1,9 +1,11 @@
 # Native input beyond SDL3 (`native_<platform>.c`)
 
 Status: implemented (2026-12), verified end to end on Mutter/Wayland.
-Scope: `src/native_input.h`, `src/native_input_wayland.c`, `src/native_input_none.c`,
+Scope: `src/native_input.h`, `src/native_input_wayland.c`,
+`src/native_input_wayland_dyn.{c,h}`, `src/native_input_none.c`,
 `src/uri_list.{c,h}`, `src/backend_sdl3.c`, `src/portty_app.{c,h}`,
-`tests/test_uri_list.c`, `configure.ac`, `src/Makefile.am`.
+`tests/test_uri_list.c`, `tests/test_wayland_dyn.c`, `configure.ac`,
+`src/Makefile.am`.
 
 ## Why this exists
 
@@ -105,7 +107,8 @@ typedef struct
 typedef struct NativeInput NativeInput;
 
 // NULL when the platform has nothing to add (wrong video driver, compositor
-// without a seat/pointer, or no wayland-client at build time).
+// without a seat/pointer, no wayland-client headers at build time, or the
+// runtime library/symbols are unavailable).
 NativeInput *native_input_create(SDL_Window *window, const NativeInputSink *sink,
                                  void *ud);
 void native_input_destroy(NativeInput *self);
@@ -157,13 +160,60 @@ redesign.
   SDL's pump, so it must not call back into the backend. It records the payload
   and calls `wake`; the backend applies it at the end of the pass.
 
+### Runtime loading — `src/native_input_wayland_dyn.{c,h}`
+
+portty does not link `libwayland-client`: it has no `libwayland-client` NEEDED
+entry and the Wayland client libraries are loaded the same way SDL loads them.
+`native_input_wayland_dyn.h` is included instead of `<wayland-client.h>`; it
+includes `<wayland-client-core.h>`, declares function and interface pointers,
+and macros them onto the `wl_proxy_*`/`wl_display_*` names and the
+`wl_*_interface` data symbols before `<wayland-client-protocol.h>`'s inline
+request wrappers are parsed. The wrappers call through the pointers.
+
+`native_input_wayland_dyn.c` loads **`libwayland-client.so.0`** with
+`SDL_LoadObject()` — the exact SONAME SDL's Wayland driver opens — and
+resolves with `SDL_LoadFunction()`, reference counted per load. SDL has
+already loaded that SONAME before portty sees a Wayland window, so the second
+open resolves to the same loaded object: our proxies share SDL's display and
+default queue, and a statically embedded second copy cannot happen. Loading
+happens inside `native_input_create()` only after the window properties have
+the Wayland display pointer, so portty's module never opens the library on X11
+or headless runs.
+
+The symbols the protocol wrappers reference depend on the headers the build
+used. Headers before Wayland 1.20 call the varargs family
+(`wl_proxy_marshal`, `wl_proxy_marshal_constructor`,
+`wl_proxy_marshal_constructor_versioned`); 1.20+ headers call
+`wl_proxy_marshal_flags`. The loader requires the family the build's headers
+emit and treats the other as optional. The release bundle compiles against
+pinned Wayland 1.18 headers, so it works on libwayland ≥ 1.18; a local build
+against modern headers still works, and falls back rather than crashing if
+`wl_proxy_marshal_flags` is missing at runtime. Common symbols
+(`wl_proxy_add_listener`, `wl_proxy_destroy`, `wl_proxy_get_user_data`,
+`wl_proxy_get_version`, `wl_proxy_set_user_data`, `wl_display_flush`,
+`wl_display_roundtrip`) and the core protocol interface structs are required
+in every case.
+
+On any failure (`SDL_LoadObject` returns NULL or a required symbol is missing)
+`portty_wayland_load()` returns false with a diagnostic string; `-v` logs
+`Native input: wayland-client unavailable: …` and `native_input_create()`
+returns NULL, leaving SDL's pointer handling in charge. The fallback is the
+same degraded mode as a build without wayland-client headers: portty starts
+and renders normally, but the drag-release fix and native file-drop/clipboard
+paths are not active.
+
+`native_input_destroy()` destroys the proxies before dropping its reference;
+the last reference calls `SDL_UnloadObject()` and clears every pointer.
+
 ### `src/native_input_none.c`
 
-Selected when `wayland-client` is unavailable or the platform is not Wayland:
-`native_input_create()` returns NULL, `destroy()` is a no-op, and the clipboard
-accessors report unavailable so callers fall back to SDL. This is the
-template for `native_input_win32.c` / `native_input_cocoa.c`: same header, same
-sink, chosen by an automake conditional.
+Selected when `wayland-client` headers are unavailable at build time or the
+platform is not Wayland; also the behaviour a Wayland build degrades to when
+the runtime library cannot be loaded. `native_input_create()` returns NULL,
+`destroy()` is a no-op, and the clipboard accessors report unavailable so
+callers fall back to SDL. This is the template for `native_input_win32.c` /
+`native_input_cocoa.c`: same header, same sink, chosen by an automake
+conditional.
 
 ### Backend integration — `src/backend_sdl3.c`
 
@@ -185,7 +235,8 @@ bool left_latch;          // a drag is live: the press happened, nothing ended i
 - SDL left-button-up: with a native module present and the platform still
   reporting the button down, this is SDL's fabricated release and is ignored.
   Otherwise SDL is authoritative and ends the drag — which is what every
-  non-Wayland platform and a build without `wayland-client` rely on.
+  non-Wayland platform and a build whose Wayland input is unavailable (no
+  headers, or the runtime load failed) rely on.
 - `sdl3_apply_native()`, once per event-loop pass: if a release arrived and the
   latch is still set (SDL never delivered one), end the drag through
   `portty_app_handle_pointer_button(…, 1, false, …)`. It goes through the app
@@ -240,27 +291,30 @@ Pointer handling lives in the funnels in `backend_sdl3.c` —
 
 - `configure.ac`: `PKG_CHECK_MODULES([WAYLAND_CLIENT], [wayland-client], ...)`
   on Linux only, `AM_CONDITIONAL([HAVE_WAYLAND_CLIENT], ...)`,
-  `AC_DEFINE(PORTTY_HAVE_WAYLAND_CLIENT)`.
-- `src/Makefile.am`: `NATIVE_INPUT_SOURCE = native_input_wayland.c` or `native_input_none.c`,
-  added to `portty_SOURCES` (SDL-facing), with `$(WAYLAND_CLIENT_CFLAGS)` in
-  `portty_CFLAGS` and `$(WAYLAND_CLIENT_LIBS)` in `portty_LDADD`.
+  `AC_DEFINE(PORTTY_HAVE_WAYLAND_CLIENT)`. The pkg-config check is for the
+  headers (and their include path); `WAYLAND_CLIENT_LIBS` is not linked.
+- `src/Makefile.am`: `NATIVE_INPUT_SOURCE = native_input_wayland.c
+  native_input_wayland_dyn.c` or `native_input_none.c`, added to
+  `portty_SOURCES` (SDL-facing), with `$(WAYLAND_CLIENT_CFLAGS)` in
+  `portty_CFLAGS` and no wayland entry in `portty_LDADD`.
 
 ## Behaviour matrix
 
-| situation                               | behaviour                                                                                                                                                                                                                               |
-| --------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| no wayland-client, X11, Windows, macOS  | `native_input_create()` → NULL; SDL's release is authoritative. Correct on X11/Windows/macOS; on Wayland without `wayland-client` a drag that crosses into the title bar ends there instead of at the release (degraded, still no hang) |
-| compositor without a seat pointer       | `create()` → NULL, same as above                                                                                                                                                                                                        |
-| no pointer capability on the bound seat | `create()` → NULL, same as above                                                                                                                                                                                                        |
-| drag crosses into libdecor's title bar  | SDL's fabricated release is ignored; the drag survives; the platform's release ends it                                                                                                                                                  |
-| pointer off the window into another app | no `leave` is sent while the button is held; SDL delivers the release normally, drag ends                                                                                                                                               |
-| pointer leaves the content surface      | drag survives; the selection pins at the surface edge; resumes when the pointer is back over it                                                                                                                                         |
-| release outside the surface             | caught by the native listener, drag ends                                                                                                                                                                                                |
-| release inside the surface              | SDL delivers it, or the native one does — the latch makes it idempotent, the drag ends once                                                                                                                                             |
-| file drop from a source offering both   | native `wl_data_device` accepts `text/uri-list`, parses it through `uri_list.c`, and pastes the quoted paths                                                                                                                            |
-| text drop                               | native device accepts a text MIME and pastes it through `portty_app_handle_drop_text()`                                                                                                                                                 |
-| clipboard set from portty               | SDL's data source still owns the selection; self-owned reads use SDL's internal source                                                                                                                                                  |
-| clipboard owned by another app          | native selection offer is read by `native_input_clipboard_*`; mimes and bytes work without SDL's retired data device                                                                                                                    |
+| situation                                      | behaviour                                                                                                                                                                                                                               |
+| ---------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| no wayland-client headers, X11, Windows, macOS | `native_input_create()` → NULL; SDL's release is authoritative. Correct on X11/Windows/macOS; on Wayland without `wayland-client` a drag that crosses into the title bar ends there instead of at the release (degraded, still no hang) |
+| Wayland library/symbols missing at runtime     | load fails, `create()` → NULL and `-v` names the reason; same degraded behaviour as above, portty still starts (no `NEEDED` on libwayland-client; X11 never opens it)                                                                   |
+| compositor without a seat pointer              | `create()` → NULL, same as above                                                                                                                                                                                                        |
+| no pointer capability on the bound seat        | `create()` → NULL, same as above                                                                                                                                                                                                        |
+| drag crosses into libdecor's title bar         | SDL's fabricated release is ignored; the drag survives; the platform's release ends it                                                                                                                                                  |
+| pointer off the window into another app        | no `leave` is sent while the button is held; SDL delivers the release normally, drag ends                                                                                                                                               |
+| pointer leaves the content surface             | drag survives; the selection pins at the surface edge; resumes when the pointer is back over it                                                                                                                                         |
+| release outside the surface                    | caught by the native listener, drag ends                                                                                                                                                                                                |
+| release inside the surface                     | SDL delivers it, or the native one does — the latch makes it idempotent, the drag ends once                                                                                                                                             |
+| file drop from a source offering both          | native `wl_data_device` accepts `text/uri-list`, parses it through `uri_list.c`, and pastes the quoted paths                                                                                                                            |
+| text drop                                      | native device accepts a text MIME and pastes it through `portty_app_handle_drop_text()`                                                                                                                                                 |
+| clipboard set from portty                      | SDL's data source still owns the selection; self-owned reads use SDL's internal source                                                                                                                                                  |
+| clipboard owned by another app                 | native selection offer is read by `native_input_clipboard_*`; mimes and bytes work without SDL's retired data device                                                                                                                    |
 
 ## Testing
 
@@ -271,3 +325,16 @@ Pointer handling lives in the funnels in `backend_sdl3.c` —
 2. `tests/test_uri_list.c` — `text/uri-list` parsing: `file:` forms, comments,
    CR/LF separation, percent escapes, local absolute paths, and rejection of
    remote/non-file/invalid lines.
+3. `tests/test_wayland_dyn.c` — runtime loader with fake SDL loadso functions:
+   missing library, missing required symbol, marshal family matching the build
+   headers, optional older/newer symbols, reference counting and reload after
+   unload.
+4. `scripts/check-linux-bundle-elf.sh` — the bundle must have no
+   `libwayland-client` NEEDED entry and no undefined `wl_*` symbols.
+5. `scripts/ci-test-linux-baseline.sh` — on an old-distro container: the X11
+   smoke asserts `Native input: not used` and, in a root container, runs with
+   `libwayland-client` hidden to prove X11 does not need it; the Ubuntu 20.04
+   Wayland floor runs under weston's X11 backend in pixman mode
+   (libwayland-client 1.18) and checks `Native input: available`, a
+   screendump, and a real xdotool click delivered as
+   `Native input: left button down/up`.

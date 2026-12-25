@@ -3,6 +3,7 @@
 set -eu
 input="${1:?usage: $0 ARCHIVE_OR_STAGE [EXPECTED_VERSION]}"
 expected="${2:-}"
+script_dir="$(cd "$(dirname "$0")" && pwd)"
 
 tmp=""
 if [ -d "$input" ]; then
@@ -33,13 +34,7 @@ if find "$stage" -name '*.so*' -print -quit | grep -q .; then
 	exit 1
 fi
 
-needed=$(readelf -d "$stage/bin/portty.real" |
-	sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p')
-if printf '%s\n' "$needed" |
-	grep -E '^(libSDL3|libthorvg|libharfbuzz|libfreetype|libpng|libz\.so|libcoffer|libstdc\+\+|libgcc_s|libatomic)'; then
-	echo "ERROR: the Linux bundle links bundled libraries dynamically" >&2
-	exit 1
-fi
+"$script_dir/check-linux-bundle-elf.sh" "$stage/bin/portty.real"
 
 out=$("$stage/bin/portty" --version)
 echo "  $out"

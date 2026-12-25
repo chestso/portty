@@ -6,11 +6,13 @@
  * backend wants. Native Wayland drag-and-drop and clipboard reads are absent
  * there too; SDL handles those directly.
  *
- * This stub is also what a Unix build without wayland-client gets, and there
- * the Wayland problems the module exists for are simply not fixed: SDL's
- * fabricated release is the only one the backend hears about, and SDL's
- * Wayland drag-and-drop drops file drops that also offer a text MIME type. It
- * degrades to that, rather than failing to build.
+ * This stub is also what a Unix build without wayland-client headers gets,
+ * and what the Wayland module falls back to when libwayland-client cannot be
+ * loaded or lacks the symbols it needs. There the Wayland problems the module
+ * exists for are simply not fixed: SDL's fabricated release is the only one
+ * the backend hears about, and SDL's Wayland drag-and-drop drops file drops
+ * that also offer a text MIME type. It degrades to that, rather than failing
+ * to build or start.
  *
  * SPDX-License-Identifier: MIT
  * Copyright (c) 2026 Thomas Christensen

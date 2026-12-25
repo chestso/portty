@@ -486,7 +486,8 @@ static void sdl3_mouse_button(Sdl3BackendData *d, TerminalBackend *term,
              * listener says the button is still down, this release is not it —
              * the native sink delivers the real one, outside the window
              * included. With no platform view (X11, Windows, a build without
-             * wayland-client) SDL is authoritative and the drag ends here. */
+             * wayland-client headers, or a runtime load that failed) SDL is
+             * authoritative and the drag ends here. */
             vlog("Ignore SDL's left-button-up: the platform still has it down\n");
             return;
         } else {

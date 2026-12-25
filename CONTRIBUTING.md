@@ -59,7 +59,9 @@ ThorVG is optional: `configure` enables Lottie when `thorvg-1` is found, and `--
 
 `--enable-bundle` is for the distributed binaries and works on Linux, macOS and Windows (MSYS2/UCRT64). It links SDL3, ThorVG, FreeType, HarfBuzz, libpng, zlib and coffer statically — the libraries whose licenses permit it and whose exact versions (SDL3 >= 3.4 in particular) a target system cannot be relied on to provide — plus the C++ runtime and compiler runtime (on Linux/Windows the compiler's `libstdc++.a`, `libwinpthread.a` and `-static-libgcc`; macOS uses the system `libc++`). The **system contract** stays dynamic: glibc (or the macOS/Windows system libraries), the Vulkan/Direct3D 12/Metal GPU stack, the X11/Wayland client libraries SDL dlopens, fontconfig and the system fonts, and the platform frameworks.
 
-Fontconfig stays dynamic because it reads the system's `/etc/fonts`, caches and fonts; wayland-client stays dynamic because portty's native Wayland input shares the compositor objects SDL obtained from the system libwayland, and a second statically linked copy must not be mixed with it. On ELF, bundle mode links with `-Wl,--exclude-libs,ALL` so the static FreeType/coffer symbols cannot interpose on the system `libfreetype` that fontconfig loads.
+Fontconfig stays dynamic because it reads the system's `/etc/fonts`, caches and fonts. Wayland-client is not linked at all: portty compiles against its headers and loads `libwayland-client.so.0` at runtime with `SDL_LoadObject`, the same SONAME SDL's Wayland driver opens, so native Wayland input shares the compositor objects SDL obtained from the system libwayland and a second statically linked copy cannot be mixed in. X11-only systems never open the library and a system without it (or without the symbols the build's headers require) falls back to SDL's pointer handling. On ELF, bundle mode links with `-Wl,--exclude-libs,ALL` so the static FreeType/coffer symbols cannot interpose on the system `libfreetype` that fontconfig loads.
+
+The Linux bundle is built in a pinned **AlmaLinux 8** (glibc 2.28) container with `gcc-toolset-14`, so it runs on glibc 2.28 and newer (RHEL/Rocky/Alma 8+, Ubuntu 20.04+, Debian 11+). The build environment also pins **Wayland 1.18** headers, scanner and pkg-config files (and libdecor 0.2.2 plus IBus headers) in a build-only prefix: headers from Wayland 1.20 onward generate `wl_proxy_marshal_flags` wrappers that Ubuntu 20.04/Debian 11's libwayland-client 1.18 does not have. `scripts/ci-install-linux-deps.sh` sets up that container; `scripts/build-bundle-deps.sh` sets SDL's display libraries to `*_SHARED` so none of X11, Wayland, libdecor or xkbcommon enters the static link line.
 
 Distro packages usually lack the right static archives or all of them, so the bundle jobs build pinned sources with `scripts/build-bundle-deps.sh` into a prefix, build coffer into the same prefix, and configure portty against it. The script handles Linux, macOS and Windows (MSYS2/UCRT64):
 
@@ -77,9 +79,9 @@ make check
 make dist-portable   # portty-<version>-linux-<arch>-sdl3.tar.gz
 ```
 
-In CI the dependency prefix is cached per OS and architecture, with the cache key hashing `scripts/build-bundle-deps.sh`: changing a version pin or build flag there produces a new key and rebuilds the libraries, while coffer is always built from the pinned checkout.
+In CI the dependency prefix is cached per OS and architecture, with the cache key hashing `scripts/ci-install-linux-deps.sh` and `scripts/build-bundle-deps.sh` (and naming the pinned container digest): changing a version pin, build flag or the container image produces a new key and rebuilds the libraries, while coffer is always built from the pinned checkout.
 
-Bundle mode rewrites each pkg-config `-lfoo` to the absolute `.a` path when the package's libdir provides it, and errors at configure time when a static archive is missing instead of silently falling back to a shared library. `make dist-portable` on Linux checks the binary's direct `NEEDED` entries and refuses to package one that still links the bundled libraries. The macOS and Windows bundle jobs configure with `--enable-bundle` too; their CI verification checks that the macOS `.app` ships no dylibs and the Windows ZIP ships no non-ConPTY DLLs.
+Bundle mode rewrites each pkg-config `-lfoo` to the absolute `.a` path when the package's libdir provides it, and errors at configure time when a static archive is missing instead of silently falling back to a shared library. `make dist-portable` on Linux runs `scripts/check-linux-bundle-elf.sh`, which rejects unexpected `NEEDED` entries (bundled libraries, compiler runtimes, libwayland-client, an RPATH), undefined `wl_*` symbols, and glibc symbols newer than the 2.28 baseline. `scripts/ci-test-linux-baseline.sh` then exercises a bundle inside an old-distro container (glibc 2.28, X11 smoke with libwayland-client hidden), and `scripts/ci-test-linux-old-distros.sh` adds the Ubuntu 20.04 Wayland floor (weston + libwayland-client 1.18, including a real pointer click through the native module). The macOS and Windows bundle jobs configure with `--enable-bundle` too; their CI verification checks that the macOS `.app` ships no dylibs and the Windows ZIP ships no non-ConPTY DLLs.
 
 ### Dependencies
 
@@ -98,6 +100,7 @@ Linux only:
 
 - fontconfig (font discovery)
 - a Vulkan runtime (loader + ICD, e.g. `mesa-vulkan-drivers`) for the GPU renderer
+- wayland-client headers at build time for native Wayland input; the runtime library (`libwayland-client` 1.18+) is loaded when a Wayland window is created and is not needed on X11
 
 macOS only:
 
@@ -120,16 +123,20 @@ Run these from `build/`:
 
 ## Helper scripts
 
-| Script                           | Purpose                                                                                                                                |
-| -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| `scripts/build-bundle-deps.sh`   | Build the pinned static dependencies (zlib, libpng, FreeType, HarfBuzz, SDL3, ThorVG) for `--enable-bundle` on Linux, macOS or Windows |
-| `scripts/ci-*.sh`                | CI helpers used by the workflows: dependency install, bundle verification, installer smoke tests, smoke tests and release checks       |
-| `scripts/ci-test-install.ps1`    | CI helper: runs `install.ps1` against the Windows bundle built in the job                                                              |
-| `scripts/make-dist-zip.sh`       | Assemble a portable bundle for Linux, macOS or Windows (called by `make dist-portable`)                                                |
-| `scripts/install.sh`             | Install the latest release bundle for the current user on Linux or macOS (`curl -fsSL https://chest.so/portty/install.sh \| sh`)       |
-| `scripts/install.ps1`            | Install the latest release bundle for the current user on Windows (`irm https://chest.so/portty/install.ps1 \| iex`)                   |
-| `scripts/install-shortcut.ps1`   | Install a Start Menu shortcut for Portty on Windows (called by `make install` and `install.ps1`)                                       |
-| `scripts/uninstall-shortcut.ps1` | Uninstall the Start Menu shortcut (called by `make uninstall`)                                                                         |
+| Script                                 | Purpose                                                                                                                                       |
+| -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `scripts/build-bundle-deps.sh`         | Build the pinned static dependencies (zlib, libpng, FreeType, HarfBuzz, SDL3, ThorVG) for `--enable-bundle` on Linux, macOS or Windows        |
+| `scripts/check-linux-bundle-elf.sh`    | Gate a Linux bundle binary: `NEEDED` allowlist, no `wl_*` symbols, no RPATH, glibc symbol versions <= 2.28                                    |
+| `scripts/ci-install-linux-deps.sh`     | Prepare the AlmaLinux 8 container: packages, gcc-toolset-14, Wayland 1.18/libdecor/IBus build-only tools, meson/ninja venv, Xvfb and lavapipe |
+| `scripts/ci-test-linux-baseline.sh`    | Run a bundle's old-distro smokes in the current container (LD_BIND_NOW, headless, X11, weston/Wayland with click when available)              |
+| `scripts/ci-test-linux-old-distros.sh` | Run the baseline smokes inside pinned AlmaLinux 8 and Ubuntu 20.04 containers                                                                 |
+| `scripts/ci-*.sh`                      | Other CI helpers: bundle verification, installer smoke tests, smoke tests and release checks                                                  |
+| `scripts/ci-test-install.ps1`          | CI helper: runs `install.ps1` against the Windows bundle built in the job                                                                     |
+| `scripts/make-dist-zip.sh`             | Assemble a portable bundle for Linux, macOS or Windows (called by `make dist-portable`)                                                       |
+| `scripts/install.sh`                   | Install the latest release bundle for the current user on Linux or macOS (`curl -fsSL https://chest.so/portty/install.sh \| sh`)              |
+| `scripts/install.ps1`                  | Install the latest release bundle for the current user on Windows (`irm https://chest.so/portty/install.ps1 \| iex`)                          |
+| `scripts/install-shortcut.ps1`         | Install a Start Menu shortcut for Portty on Windows (called by `make install` and `install.ps1`)                                              |
+| `scripts/uninstall-shortcut.ps1`       | Uninstall the Start Menu shortcut (called by `make uninstall`)                                                                                |
 
 ## Architecture
 
@@ -302,7 +309,7 @@ When committing a coffer-side fix, stage only the files you touched — never `g
 
 GitHub Actions in `.github/workflows/`:
 
-- `linux.yml` — build and test on Ubuntu 26.04 (ThorVG is built from its pinned source, since the archive has no package), plus the `bundle` job that builds the static bundle dependencies, tests a `--enable-bundle` portty and uploads the Linux tarball
+- `linux.yml` — build and test inside a pinned AlmaLinux 8 container: the static bundle dependencies are built in the same container, a `--enable-bundle` portty is tested and packaged, the baseline smoke and install-script test run there, and an `old-distro-smoke` job verifies the uploaded tarball in AlmaLinux 8 and Ubuntu 20.04 containers (X11, headless, and Wayland 1.18 under weston with a pointer click)
 - `macos.yml` — build the static bundle dependencies and test a `--enable-bundle` portty on macOS (arm64), then upload the `.app` ZIP
 - `windows.yml` — build the static bundle dependencies and test a `--enable-bundle` portty on Windows (MSYS2/UCRT64), then upload the portable ZIP
 - `release.yml` — tag-triggered (`v*`): publishes the source tarball and the Linux/macOS/Windows bundles, then verifies the published Linux and macOS assets

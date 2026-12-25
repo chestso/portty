@@ -88,9 +88,10 @@ AC_SUBST([CONPTY_VERSION])
 AC_CHECK_TOOL([RC], [windres], [])
 AM_CONDITIONAL([HAVE_RC], [test -n "$RC" && test "x$host_windows" = "xyes"])
 
-# dlopen support (POSIX only)
+# dlopen support and threads (POSIX only)
 if test "x$host_windows" = "xno"; then
   AC_SEARCH_LIBS([dlopen], [dl])
+  AC_SEARCH_LIBS([pthread_create], [pthread])
 fi
 
 # Build mode selection (--enable-release > --enable-debug > default ASan)
@@ -177,8 +178,11 @@ AC_SUBST([portty_backend])
 # Native input beyond SDL3 (docs/native-input.md). Wayland keeps the pointer
 # grabbed to the surface that took the press, so the button release is
 # delivered even when the pointer is outside the window — but SDL drops it and
-# fabricates a release instead, so the drag never ends. With wayland-client we
-# can follow wl_pointer.button ourselves. Optional: without it portty falls
+# fabricates a release instead, so the drag never ends. With wayland-client
+# headers we can follow wl_pointer.button ourselves. The library is loaded at
+# runtime with SDL_LoadObject (the same SONAME SDL's Wayland driver opens), so
+# there is no link-time dependency and X11-only systems never load it.
+# Optional: without headers, or when the runtime load fails, portty falls
 # back to SDL's button state, as on every other platform.
 have_wayland_client=no
 AS_IF([test "x$host_windows" = "xno" && test "x$host_macos" = "xno"], [
@@ -187,7 +191,7 @@ AS_IF([test "x$host_windows" = "xno" && test "x$host_macos" = "xno"], [
     AC_DEFINE([PORTTY_HAVE_WAYLAND_CLIENT], [1],
               [Define when the native input module talks to Wayland directly])
   ], [
-    AC_MSG_NOTICE([wayland-client not found — native Wayland pointer input disabled])
+    AC_MSG_NOTICE([wayland-client headers not found — native Wayland pointer input disabled])
   ])
 ])
 AM_CONDITIONAL([HAVE_WAYLAND_CLIENT], [test "x$have_wayland_client" = "xyes"])

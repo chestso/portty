@@ -22,7 +22,9 @@
  * Copyright (c) 2026 Thomas Christensen
  */
 
+#include "common.h"
 #include "native_input.h"
+#include "native_input_wayland_dyn.h"
 #include "os_compat.h"
 
 #include <SDL3/SDL_properties.h>
@@ -35,7 +37,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
-#include <wayland-client.h>
 
 // The Wayland protocol uses the kernel's button numbering
 // (linux/input-event-codes.h); spell out the one code we need instead of
@@ -597,9 +598,20 @@ NativeInput *native_input_create(SDL_Window *window, const NativeInputSink *sink
     if (!display)
         return NULL; // Not the Wayland video driver.
 
-    NativeInput *self = calloc(1, sizeof(*self));
-    if (!self)
+    // Loaded only once the window is actually on Wayland: X11-only systems
+    // never open libwayland-client. SDL has already loaded the same SONAME,
+    // so this resolves to the one libwayland instance SDL uses.
+    if (!portty_wayland_load()) {
+        vlog("Native input: wayland-client unavailable: %s\n",
+             portty_wayland_last_error());
         return NULL;
+    }
+
+    NativeInput *self = calloc(1, sizeof(*self));
+    if (!self) {
+        portty_wayland_unload();
+        return NULL;
+    }
     self->display = display;
     self->sink = sink;
     self->userdata = userdata;
@@ -674,6 +686,7 @@ void native_input_destroy(NativeInput *self)
     if (self->registry)
         wl_registry_destroy(self->registry);
     free(self);
+    portty_wayland_unload();
 }
 
 bool native_input_clipboard_available(const NativeInput *self)

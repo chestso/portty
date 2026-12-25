@@ -110,14 +110,14 @@ run_meson() {
 if [ "$BUNDLE_OS" = "windows" ]; then
 	CFLAGS="-O2"
 	CXXFLAGS="-O2"
-	CC="${CC:-gcc}"
-	CXX="${CXX:-g++}"
-	export CC CXX
 else
 	CFLAGS="-O2 -fPIC"
 	CXXFLAGS="-O2 -fPIC"
 fi
-export CFLAGS CXXFLAGS
+CC="${CC:-gcc}"
+CXX="${CXX:-g++}"
+export CC CXX CFLAGS CXXFLAGS
+echo "==> Compiler: $("$CC" --version | head -n1)"
 
 PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig:$PREFIX/lib64/pkgconfig:$PREFIX/share/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
 export PKG_CONFIG_PATH
@@ -200,7 +200,14 @@ fetch "https://github.com/libsdl-org/SDL/releases/download/release-${SDL3_VERSIO
 rm -rf "$WORK/sdl3-build"
 sdl3_extra=""
 if [ "$BUNDLE_OS" = "linux" ]; then
-	sdl3_extra="-DSDL_X11_XSCRNSAVER=OFF -DSDL_X11_XTEST=OFF"
+	# Keep SDL's display stack dlopened: no display library may enter the
+	# static archive's pkg-config link line or the bundle would gain a NEEDED
+	# entry (and Wayland would stop sharing one instance with native input).
+	sdl3_extra="-DSDL_X11_XSCRNSAVER=OFF -DSDL_X11_XTEST=OFF \
+		-DSDL_DEPS_SHARED=ON -DSDL_WAYLAND=ON -DSDL_WAYLAND_SHARED=ON \
+		-DSDL_X11=ON -DSDL_X11_SHARED=ON \
+		-DSDL_WAYLAND_LIBDECOR=ON -DSDL_WAYLAND_LIBDECOR_SHARED=ON \
+		-DSDL_DBUS=ON -DSDL_IBUS=ON"
 fi
 cmake -G Ninja -S "$WORK/SDL3-${SDL3_VERSION}" -B "$WORK/sdl3-build" \
 	-DCMAKE_INSTALL_PREFIX="$PREFIX" -DCMAKE_INSTALL_LIBDIR=lib \
@@ -215,6 +222,16 @@ cmake -G Ninja -S "$WORK/SDL3-${SDL3_VERSION}" -B "$WORK/sdl3-build" \
 	-DSDL_NOTIFICATION=OFF $sdl3_extra
 cmake --build "$WORK/sdl3-build" --parallel "$JOBS"
 cmake --install "$WORK/sdl3-build"
+if [ "$BUNDLE_OS" = "linux" ]; then
+	for tok in $(pkg-config --static --libs sdl3); do
+		case "$tok" in
+		-lwayland* | -lX* | -ldecor* | -lxkbcommon*)
+			echo "ERROR: static SDL3's pkg-config libs pull in display library $tok (SDL_WAYLAND_SHARED/SDL_X11_SHARED failed)" >&2
+			exit 1
+			;;
+		esac
+	done
+fi
 
 # ── ThorVG (static C API with the Lottie loader, no OpenMP) ─────────
 if [ ! -d "$WORK/thorvg" ]; then

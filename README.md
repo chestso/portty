@@ -41,7 +41,7 @@ curl -fsSL https://chest.so/portty/install.sh | sh
 irm https://chest.so/portty/install.ps1 | iex
 ```
 
-To build from source, coffer must be installed first; dependencies and full instructions are in [CONTRIBUTING.md](CONTRIBUTING.md). Portable bundles are also attached to each GitHub release; all three are built with `--enable-bundle` and statically link SDL3, ThorVG, FreeType, HarfBuzz, libpng, zlib and coffer (see [Bundle builds](CONTRIBUTING.md#bundle-builds)).
+To build from source, coffer must be installed first; dependencies and full instructions are in [CONTRIBUTING.md](CONTRIBUTING.md). Portable bundles are also attached to each GitHub release; all three are built with `--enable-bundle` and statically link SDL3, ThorVG, FreeType, HarfBuzz, libpng, zlib and coffer. The Linux bundle is built against glibc 2.28 and Wayland 1.18 headers so it runs on old distros (see [Bundle builds](CONTRIBUTING.md#bundle-builds)).
 
 ```bash
 ./autogen.sh
@@ -80,7 +80,7 @@ portty builds on these projects:
 - [libpng](http://www.libpng.org/pub/png/libpng.html) — PNG decode and encode (PNG Reference Library License version 2).
 - [zlib](https://zlib.net/) — compression used by libpng and FreeType (zlib license).
 - [Fontconfig](https://www.freedesktop.org/wiki/Software/fontconfig/) — font discovery on Linux (MIT-style license).
-- [Wayland](https://wayland.freedesktop.org/) (`wayland-client`) — native pointer and drag-and-drop input on Wayland (MIT).
+- [Wayland](https://wayland.freedesktop.org/) (`wayland-client`) — native pointer and drag-and-drop input on Wayland; portty compiles against the headers and loads the system library at runtime (MIT).
 - [GCC](https://gcc.gnu.org/) — `libstdc++`, `libgcc` and `libwinpthread` runtime, statically linked into Linux and Windows bundles; macOS uses the system `libc++` (GPLv3 with the GCC Runtime Library Exception).
 - [Microsoft Windows Console / ConPTY](https://github.com/microsoft/terminal) — the pinned OpenConsole bundle in `data/conpty/` for Windows (MIT; third-party notices in [data/conpty/NOTICE.md](data/conpty/NOTICE.md), license in [data/conpty/LICENSE](data/conpty/LICENSE)).
 - [ThorVG](https://github.com/thorvg/thorvg) — vector graphics engine, originally by Samsung Electronics; portty links `thorvg-1` and rasterizes Lottie frames on its CPU canvas (`--disable-lottie` builds without it) (MIT).

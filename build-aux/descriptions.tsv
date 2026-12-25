@@ -23,6 +23,8 @@ src/heap_harden.c	Hardened heap allocator wrapping coffer's allocator
 src/main.c	Application entry point and initialization
 src/native_input_none.c	Native input stub for non-Wayland builds
 src/native_input_wayland.c	Native input on Wayland: button, drag-and-drop, and clipboard
+src/native_input_wayland_dyn.c	Runtime loader for libwayland-client
+src/native_input_wayland_dyn.h	Runtime loader for libwayland-client interface
 src/os_compat.c	Cross-platform OS helpers: exe path lookup and detached processes
 src/pager.c	In-process pager backed by an overlay coffer terminal
 src/path_compat.c	MSYS2/Unix to native Windows path conversion
@@ -88,6 +90,7 @@ tests/test_sixel.c	Sixel image end-to-end tests through the host bridge
 tests/test_term_cfr.c	Coffer terminal backend bridging tests
 tests/test_timer.c	Event-driven timer manager tests
 tests/test_vs15_routing.c	VS15 emoji routing regression tests
+tests/test_wayland_dyn.c	libwayland-client runtime loader tests
 
 src/backend_sdl3.h	SDL3 platform backend interface
 src/base64.h	Base64 encoder and decoder interface

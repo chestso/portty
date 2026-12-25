@@ -123,11 +123,12 @@ endif
 
 # Native input beyond SDL3 (docs/native-input.md). Wayland is the one platform
 # where SDL cannot report a drag's button release, so the module talks to the
-# compositor directly; everywhere else a stub is enough.
+# compositor directly; everywhere else a stub is enough. The Wayland client
+# library is looked up at runtime through SDL_LoadObject; only the headers
+# come from pkg-config, so there is no link dependency on libwayland-client.
 if HAVE_WAYLAND_CLIENT
-NATIVE_INPUT_SOURCE = native_input_wayland.c
+NATIVE_INPUT_SOURCE = native_input_wayland.c native_input_wayland_dyn.c
 portty_CFLAGS += $(WAYLAND_CLIENT_CFLAGS)
-portty_LDADD += $(WAYLAND_CLIENT_LIBS)
 else
 NATIVE_INPUT_SOURCE = native_input_none.c
 endif
@@ -137,7 +138,8 @@ endif
 # build dependency — the normal build just compiles the headers. After editing
 # a .glsl, run `make regen-shaders` (needs glslangValidator) to refresh the
 # committed header, then commit it.
-EXTRA_DIST = native_input_wayland.c native_input_none.c \
+EXTRA_DIST = native_input_wayland.c native_input_wayland_dyn.c \
+    native_input_wayland_dyn.h native_input_none.c \
     shaders/glyph_coverage.frag.glsl shaders/glyph_coverage_frag_spv.h \
     shaders/srgb8_decode.frag.glsl shaders/srgb8_decode_frag_spv.h \
     portty.rc portty_icon_png.h portty_logo_png.h porttyw.c \

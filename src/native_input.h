@@ -57,8 +57,8 @@ typedef struct
 typedef struct NativeInput NativeInput;
 
 // NULL when the platform has nothing to add: the video driver is not one this
-// module covers, the compositor exposes no pointer, or portty was built
-// without the platform's client library.
+// module covers, the compositor exposes no pointer, or the platform's client
+// library is missing at build time or cannot be loaded at runtime.
 NativeInput *native_input_create(struct SDL_Window *window,
                                  const NativeInputSink *sink, void *userdata);
 void native_input_destroy(NativeInput *self);

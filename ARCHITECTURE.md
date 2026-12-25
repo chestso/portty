@@ -147,9 +147,10 @@ Every backend follows `*_init()`/`*_destroy()`. Shared policy lives in
 ### Platform-specific sources
 
 `src/Makefile.am` picks the platform files at build time: `pty.c` (POSIX) or
-`pty_w32.c` (ConPTY), `native_input_wayland.c` or `native_input_none.c` (by
-`HAVE_WAYLAND_CLIENT`), and one of `font_resolve_fc.c` / `font_resolve_ct.c` /
-`font_resolve_w32.c`. `main.c` selects the resolver through
+`pty_w32.c` (ConPTY), `native_input_wayland.c` with
+`native_input_wayland_dyn.c` or `native_input_none.c` (by
+`HAVE_WAYLAND_CLIENT`, which checks the wayland-client headers), and one of
+`font_resolve_fc.c` / `font_resolve_ct.c` / `font_resolve_w32.c`. `main.c` selects the resolver through
 `FONT_RESOLVE_BACKEND` with `#ifdef _WIN32` / `__APPLE__` / else.
 
 On Linux the binary links with `-rdynamic` so a plugin can resolve symbols from
@@ -330,7 +331,11 @@ The same Wayland module owns the `wl_data_device` created before the window is
 shown: SDL 3.4.22's Wayland drag-and-drop selects a text MIME over
 `text/uri-list` when a source offers both, so the native device reads file and
 text drops directly (parsed by `uri_list.c`) and replaces SDL's data device for
-external clipboard reads. Builds without wayland-client compile
+external clipboard reads. Libwayland-client is not a link dependency: builds
+with the Wayland headers load the same `libwayland-client.so.0` SDL loaded at
+runtime (via `SDL_LoadObject`, so the proxies share SDL's display and queue);
+X11 never opens it, and a system without the library or its symbols falls back
+to SDL's pointer handling. Builds without the headers compile
 `native_input_none.c`. Evidence and the protocol details:
 [docs/native-input.md](docs/native-input.md).
 

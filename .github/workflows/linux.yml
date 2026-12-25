@@ -11,11 +11,19 @@ jobs:
   build-and-test:
     name: Bundle & Test
     runs-on: ubuntu-26.04
+    container:
+      # AlmaLinux 8 (glibc 2.28) so the bundle links against the oldest libc
+      # it promises to support. Pinned by digest; bump deliberately and update
+      # the dependency cache key's tag below.
+      image: docker.io/library/almalinux@sha256:768bedc30fe0a536adb0a65d2eddb7caad364e514fbddd0ae9e026975f590342
     env:
       BUNDLE_PREFIX: ${{ github.workspace }}/bundle-deps
-      PKG_CONFIG_PATH: ${{ github.workspace }}/bundle-deps/lib/pkgconfig
+      PKG_CONFIG_PATH: /opt/portty-tools/lib/pkgconfig:/opt/portty-tools/lib64/pkgconfig:${{ github.workspace }}/bundle-deps/lib/pkgconfig:${{ github.workspace }}/bundle-deps/lib64/pkgconfig
 
     steps:
+      - name: Prepare container
+        run: dnf -y -q install git ca-certificates zstd
+
       - name: Checkout portty
         uses: actions/checkout@v7
         with:
@@ -37,7 +45,7 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: ${{ env.BUNDLE_PREFIX }}
-          key: portty-bundle-deps-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/build-bundle-deps.sh') }}
+          key: portty-bundle-deps-v2-${{ runner.os }}-${{ runner.arch }}-alma8-768bedc30fe0-${{ hashFiles('scripts/ci-install-linux-deps.sh', 'scripts/build-bundle-deps.sh') }}
 
       - name: Build static bundle dependencies
         if: steps.deps-cache.outputs.cache-hit != 'true'
@@ -94,6 +102,9 @@ jobs:
       - name: Verify bundle
         run: scripts/ci-verify-linux-bundle.sh "$(ls portty-*-linux-*-sdl3.tar.gz)"
 
+      - name: Baseline smoke (glibc 2.28, X11 without wayland)
+        run: scripts/ci-test-linux-baseline.sh "$(ls portty-*-linux-*-sdl3.tar.gz)"
+
       - name: Test install script
         run: scripts/ci-test-install.sh "$(ls portty-*-linux-*-sdl3.tar.gz)"
 
@@ -111,3 +122,22 @@ jobs:
           path: portty-*-linux-*-sdl3.tar.gz
           if-no-files-found: error
           retention-days: ${{ startsWith(github.ref, 'refs/tags/v') && 1 || 30 }}
+
+  old-distro-smoke:
+    name: Old-distro smokes
+    needs: build-and-test
+    runs-on: ubuntu-26.04
+    steps:
+      - name: Checkout portty
+        uses: actions/checkout@v7
+
+      - name: Download bundle artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: portty-linux-x86_64-sdl3
+          path: downloaded
+
+      - name: Test on AlmaLinux 8 and Ubuntu 20.04 (Wayland 1.18 + weston)
+        run: |
+          archive="$(ls downloaded/portty-*-linux-*-sdl3.tar.gz)"
+          scripts/ci-test-linux-old-distros.sh "$archive"

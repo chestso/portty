@@ -120,3 +120,6 @@ jobs:
 
       - name: Verify bundle
         run: scripts/ci-verify-linux-bundle.sh "$(ls published/portty-*-linux-*-sdl3.tar.gz)" "${GITHUB_REF_NAME#v}"
+
+      - name: Test published bundle on old distros
+        run: scripts/ci-test-linux-old-distros.sh "$(ls published/portty-*-linux-*-sdl3.tar.gz)" "${GITHUB_REF_NAME#v}"

@@ -697,21 +697,11 @@ else
 
 	echo "==> Packaging portty $VERSION (Linux $ARCH, $BACKEND)"
 
-	# A portable bundle must not still link the libraries it ships static.
-	if ! command -v readelf >/dev/null 2>&1; then
-		echo "ERROR: readelf is required to verify the Linux bundle's dependencies" >&2
-		exit 1
-	fi
-	needed="$(readelf -d "$REAL_EXE" |
-		sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p')"
-	bad="$(printf '%s\n' "$needed" |
-		grep -E '^(libSDL3|libthorvg|libharfbuzz|libfreetype|libpng|libz\.so|libcoffer|libstdc\+\+|libgcc_s|libatomic)' || true)"
-	if [ -n "$bad" ]; then
-		echo "ERROR: $REAL_EXE still dynamically links bundled libraries:" >&2
-		printf '  %s\n' $bad >&2
-		echo "Rebuild with --enable-release --enable-bundle against static dependencies." >&2
-		exit 1
-	fi
+	# A portable bundle may only depend on glibc, fontconfig and the display
+	# stack SDL/portty load at runtime; reject bundled libraries, a linked
+	# libwayland-client, compiler runtimes, an RPATH, or glibc symbols newer
+	# than the build baseline.
+	"$SCRIPT_DIR/check-linux-bundle-elf.sh" "$REAL_EXE"
 
 	rm -rf "$STAGE_DIR"
 	mkdir -p "$STAGE_DIR/bin" \
@@ -817,10 +807,13 @@ share/icons tree into ~/.local/share/icons (and make `portty` reachable on
 PATH).
 
 Runtime requirements (system contract):
-  - glibc-based Linux with a Vulkan loader and GPU driver (SDL3 GPU renderer)
+  - glibc 2.28 or newer with a Vulkan loader and GPU driver (SDL3 GPU renderer)
   - fontconfig and system fonts (Linux font resolution)
-  - libwayland-client (linked for native Wayland input) plus the X11 or
-    Wayland client libraries SDL loads at runtime
+  - the X11 or Wayland client libraries SDL loads at runtime; on Wayland,
+    libwayland-client 1.18 or newer is also used by portty's native pointer
+    and drag-and-drop input (the same library SDL already loaded). If it is
+    unavailable, portty starts with SDL's pointer handling instead. X11-only
+    systems do not need libwayland-client.
 A Vulkan driver is required; there is no OpenGL fallback.
 
 To uninstall, delete the extracted directory and any symlink you created.

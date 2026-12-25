@@ -69,6 +69,15 @@ test_shell_quote_CFLAGS = $(TEST_CFLAGS)
 test_uri_list_SOURCES = test_uri_list.c $(TEST_COMMON) ../src/uri_list.c
 test_uri_list_CFLAGS = $(TEST_CFLAGS)
 
+# libwayland-client runtime loader: fake SDL loadso functions cover the
+# missing-library, missing-symbol, header-version and refcount paths.
+if HAVE_WAYLAND_CLIENT
+check_PROGRAMS += test_wayland_dyn
+test_wayland_dyn_SOURCES = test_wayland_dyn.c $(TEST_COMMON) \
+    ../src/native_input_wayland_dyn.c
+test_wayland_dyn_CFLAGS = $(TEST_CFLAGS) $(WAYLAND_CLIENT_CFLAGS) $(SDL3_CFLAGS)
+endif
+
 # Altscreen + mouse-tracking mode state through the coffer bridge.
 # Regression test for the on_mouse guard: altscreen without mouse_mode
 # must not allow terminal-level selection without Shift.
@@ -141,14 +150,23 @@ test_pty_pause_LDADD = $(COFFER_LIBS)
 # The PTY's winsize pixel report (device pixels) — needs a real PTY.
 test_pty_winsize_SOURCES = test_pty_winsize.c $(TEST_COMMON) ../src/pty.c
 test_pty_winsize_CFLAGS = $(TEST_CFLAGS)
+if !HOST_MACOS
+test_pty_winsize_LDADD = -lutil
+endif
 
 # SIGCHLD reaping of the non-PTY children os_compat forks — needs real forks.
 test_pty_reap_SOURCES = test_pty_reap.c $(TEST_COMMON) ../src/pty.c
 test_pty_reap_CFLAGS = $(TEST_CFLAGS)
+if !HOST_MACOS
+test_pty_reap_LDADD = -lutil
+endif
 
 # The child's signal dispositions at spawn (default SIGPIPE/SIGXFSZ).
 test_pty_sigdefault_SOURCES = test_pty_sigdefault.c $(TEST_COMMON) ../src/pty.c
 test_pty_sigdefault_CFLAGS = $(TEST_CFLAGS)
+if !HOST_MACOS
+test_pty_sigdefault_LDADD = -lutil
+endif
 endif
 
 # Lottie cache logic (pure C, no GPU dependency). Tests cache lookup,
