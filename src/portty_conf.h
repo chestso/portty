@@ -78,7 +78,8 @@ typedef struct
     PorttyColor cursor_color;
     PorttyColor cursor_text_color;
     PorttyCursorShape cursor_shape;
-    int cursor_blink; /* -1 = not set, 0 = steady, 1 = blinking */
+    int cursor_blink;   /* -1 = not set, 0 = steady, 1 = blinking */
+    int present_settle; /* 0 = no settle wait, 1 = wait for a quiet burst (default) */
 } PorttyConf;
 
 void portty_conf_init(PorttyConf *conf);

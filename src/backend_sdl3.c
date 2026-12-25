@@ -96,9 +96,11 @@ enum PorttyTimerCode
 // frame. A present waits for PTY output to go quiet for PTY_SETTLE_NS, but
 // never longer than PRESENT_MAX_HOLD_NS from the first unpresented chunk,
 // and while a backlog drains presents are PRESENT_FLOOD_GAP_NS apart
-// (<= ~80 fps). While the application holds synchronized output (DECSET
-// 2026) nothing presents until it ends the frame; a program that never does
-// is cut off after PRESENT_SYNC_TIMEOUT_NS.
+// (<= ~80 fps). That settle fallback is off once synchronized output (DECSET
+// 2026) has been seen in the session or when `present_settle = false`. While
+// the application holds synchronized output nothing presents until it ends
+// the frame; a program that never does is cut off after
+// PRESENT_SYNC_TIMEOUT_NS.
 #define PTY_SETTLE_NS           2000000ULL    /* 2 ms of quiet ends a burst */
 #define PRESENT_MAX_HOLD_NS     12000000ULL   /* longest a burst holds a frame */
 #define PRESENT_FLOOD_GAP_NS    12000000ULL   /* spacing while draining */
@@ -1437,9 +1439,10 @@ static bool sdl3_init(PorttyBackend *self, PorttyApp *app,
     d->notification_timer = TIMER_INVALID;
     d->script_wake_timer = TIMER_INVALID;
     d->present_timer = TIMER_INVALID;
+    bool settle = !app->conf || app->conf->present_settle != 0;
     phold_init(&d->phold, &(PresentHoldConfig){
-                              .settle_ns = PTY_SETTLE_NS,
-                              .max_hold_ns = PRESENT_MAX_HOLD_NS,
+                              .settle_ns = settle ? PTY_SETTLE_NS : 0,
+                              .max_hold_ns = settle ? PRESENT_MAX_HOLD_NS : 0,
                               .flood_interval_ns = PRESENT_FLOOD_GAP_NS,
                               .sync_timeout_ns = PRESENT_SYNC_TIMEOUT_NS,
                           });

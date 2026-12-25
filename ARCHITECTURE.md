@@ -234,7 +234,8 @@ may present:
 - the settle fallback is for programs that do not use synchronized output. Once
   the session has seen synchronized output (`sync_seen` is set by the first
   `?2026h`), the fallback is off for the rest of the session: an unpresented
-  chunk presents at once;
+  chunk presents at once. `present_settle = false` turns the fallback off from
+  startup, accepting tearing in programs without 2026 for the lowest latency;
 - while the flood guard is draining a backlog, presents are also
   `PRESENT_FLOOD_GAP_NS` apart;
 - while the application holds synchronized output nothing presents, whatever

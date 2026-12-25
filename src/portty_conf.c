@@ -207,6 +207,7 @@ void portty_conf_init(PorttyConf *conf)
     conf->cursor_text_color = (PorttyColor){ false, 0 };
     conf->cursor_shape = PORTTY_CURSOR_UNSET;
     conf->cursor_blink = -1;
+    conf->present_settle = 1;
 }
 
 const char *portty_bell_mode_name(PorttyBellMode mode)
@@ -455,6 +456,14 @@ bool portty_conf_load_path(PorttyConf *conf, const char *path)
                         path, lineno, val);
             else
                 conf->cursor_blink = b;
+        } else if (strcmp(key, "present_settle") == 0) {
+            int b = parse_bool(val);
+            if (b < 0)
+                fprintf(stderr, "WARNING: %s:%d: invalid present_settle '%s' "
+                                "(expected true/false, yes/no, or 1/0)\n",
+                        path, lineno, val);
+            else
+                conf->present_settle = b;
         } else {
             fprintf(stderr, "WARNING: %s:%d: unknown key '%s'\n", path, lineno, key);
         }
@@ -465,13 +474,13 @@ bool portty_conf_load_path(PorttyConf *conf, const char *path)
     vlog("Config: font=%s cols=%d rows=%d hinting=%d verbose=%d"
          " word_chars=%s scrollback=%d ambiguous_wide=%d shell=%s"
          " text_gamma=%.2f text_contrast=%.1f dim_opacity=%.2f borderless=%d"
-         " bell=%s clipboard_read=%s\n",
+         " present_settle=%d bell=%s clipboard_read=%s\n",
          conf->font ? conf->font : "(unset)", conf->cols, conf->rows, conf->hinting,
          conf->verbose, conf->word_chars ? conf->word_chars : "(unset)",
          conf->scrollback, conf->ambiguous_wide,
          conf->shell ? conf->shell : "(unset)",
          conf->text_gamma, conf->text_contrast, conf->dim_opacity, conf->borderless,
-         portty_bell_mode_name(conf->bell),
+         conf->present_settle, portty_bell_mode_name(conf->bell),
          portty_clip_read_mode_name(conf->clipboard_read));
 
     char fg[16], bg[16], cur[16], cur_text[16];

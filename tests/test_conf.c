@@ -74,6 +74,7 @@ static void test_init_defaults(void)
     ASSERT_FALSE(conf.cursor_text_color.set);
     ASSERT_EQ(conf.cursor_shape, PORTTY_CURSOR_UNSET);
     ASSERT_EQ(conf.cursor_blink, -1);
+    ASSERT_EQ(conf.present_settle, 1);
     ASSERT_EQ(conf.clipboard_read, PORTTY_CLIP_READ_PASTE);
 
     portty_conf_free(&conf);
@@ -613,6 +614,47 @@ static void test_cursor_blink(void)
     cleanup_tmp(path);
 }
 
+static void test_present_settle(void)
+{
+    char *path = write_tmp_conf("present_settle = false\n");
+    ASSERT_NOT_NULL(path);
+
+    PorttyConf conf;
+    portty_conf_init(&conf);
+    ASSERT_TRUE(portty_conf_load_path(&conf, path));
+    ASSERT_EQ(conf.present_settle, 0);
+
+    portty_conf_free(&conf);
+    cleanup_tmp(path);
+
+    path = write_tmp_conf("present_settle = true\n");
+    ASSERT_NOT_NULL(path);
+    portty_conf_init(&conf);
+    ASSERT_TRUE(portty_conf_load_path(&conf, path));
+    ASSERT_EQ(conf.present_settle, 1);
+    portty_conf_free(&conf);
+    cleanup_tmp(path);
+
+    /* Invalid: warn and leave the previous value alone. */
+    path = write_tmp_conf(
+        "present_settle = false\n"
+        "present_settle = sometimes\n");
+    ASSERT_NOT_NULL(path);
+    portty_conf_init(&conf);
+    ASSERT_TRUE(portty_conf_load_path(&conf, path));
+    ASSERT_EQ(conf.present_settle, 0);
+    portty_conf_free(&conf);
+    cleanup_tmp(path);
+
+    path = write_tmp_conf("present_settle = sometimes\n");
+    ASSERT_NOT_NULL(path);
+    portty_conf_init(&conf);
+    ASSERT_TRUE(portty_conf_load_path(&conf, path));
+    ASSERT_EQ(conf.present_settle, 1);
+    portty_conf_free(&conf);
+    cleanup_tmp(path);
+}
+
 int main(int argc, char *argv[])
 {
     test_parse_args(argc, argv);
@@ -643,6 +685,7 @@ int main(int argc, char *argv[])
     RUN_TEST(test_color_invalid);
     RUN_TEST(test_cursor_shape);
     RUN_TEST(test_cursor_blink);
+    RUN_TEST(test_present_settle);
 
     TEST_SUMMARY();
 }
