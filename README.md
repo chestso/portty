@@ -16,7 +16,6 @@ Currently ships with coffer (terminal), SDL3 (renderer/platform), FreeType/HarfB
 - [ARCHITECTURE.md](ARCHITECTURE.md) — threads, timers, the render pipeline, animation pacing, cell widths and embedded terminals
 - [docs/inline-image-architecture.md](docs/inline-image-architecture.md) — sixel, iTerm2 and kitty graphics decoding and compositing
 - [docs/native-input.md](docs/native-input.md) — why portty reads pointer buttons itself on Wayland
-- [docs/embedded-terminals-linear-light.md](docs/embedded-terminals-linear-light.md) — the linear-light render target
 - [CONTRIBUTING.md](CONTRIBUTING.md) — building, dependencies, tests and hacking
 - [BUGS.md](BUGS.md) — known issues and platform limitations
 

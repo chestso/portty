@@ -448,7 +448,6 @@ light. The last step is one full-window blit onto the sRGB destination
 (`blit_linear_to_output`), which does the encode. The renderer falls back to
 plain sRGB blending inside `render_scene()` if the target cannot be made, so
 gamma correctness is structural, not something each caller has to remember.
-Details: [docs/embedded-terminals-linear-light.md](docs/embedded-terminals-linear-light.md).
 
 **The glyph atlas** is 2048×2048 with shelf packing, FNV-1a lookup and
 frame-LRU eviction: entries the current frame has not touched are dropped
