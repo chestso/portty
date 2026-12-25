@@ -18,7 +18,10 @@ jobs:
       image: docker.io/library/almalinux@sha256:768bedc30fe0a536adb0a65d2eddb7caad364e514fbddd0ae9e026975f590342
     env:
       BUNDLE_PREFIX: ${{ github.workspace }}/bundle-deps
-      PKG_CONFIG_PATH: /opt/portty-tools/lib/pkgconfig:/opt/portty-tools/lib64/pkgconfig:${{ github.workspace }}/bundle-deps/lib/pkgconfig:${{ github.workspace }}/bundle-deps/lib64/pkgconfig
+      # The container workspace path is added by ci-install-linux-deps.sh via
+      # GITHUB_ENV; a ${{ github.workspace }} path embedded in a colon-separated
+      # env value stays a host path inside the container.
+      PKG_CONFIG_PATH: /opt/portty-tools/lib/pkgconfig:/opt/portty-tools/lib64/pkgconfig
 
     steps:
       - name: Prepare container
@@ -36,6 +39,11 @@ jobs:
           ref: v0.26.1
           path: coffer
           fetch-depth: 0
+
+      - name: Trust workspace for git describe
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git -C "$GITHUB_WORKSPACE" describe --tags --always
 
       - name: Install dependencies
         run: scripts/ci-install-linux-deps.sh

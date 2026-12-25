@@ -164,8 +164,11 @@ if [ -n "${GITHUB_PATH:-}" ]; then
 	} >>"$GITHUB_PATH"
 fi
 if [ -n "${GITHUB_ENV:-}" ]; then
+	# github.workspace in an env expression is the host path, so build the
+	# bundle-deps path from the container's GITHUB_WORKSPACE here.
+	workspace="${GITHUB_WORKSPACE:-$PWD}"
 	{
-		echo "PKG_CONFIG_PATH=$TOOLS_PREFIX/lib/pkgconfig:$TOOLS_PREFIX/lib64/pkgconfig:${PKG_CONFIG_PATH:-}"
+		echo "PKG_CONFIG_PATH=$TOOLS_PREFIX/lib/pkgconfig:$TOOLS_PREFIX/lib64/pkgconfig:$workspace/bundle-deps/lib/pkgconfig:$workspace/bundle-deps/lib64/pkgconfig"
 		echo "CC=gcc"
 		echo "CXX=g++"
 	} >>"$GITHUB_ENV"
