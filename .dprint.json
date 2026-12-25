@@ -9,6 +9,6 @@
     "html.skipFormat": true
   },
   "plugins": [
-    "npm:@dprint/markdown@0.30.1"
+    "https://plugins.dprint.dev/markdown-0.30.1.wasm"
   ],
 }

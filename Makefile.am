@@ -94,7 +94,7 @@ format:
 	fi
 	@if command -v dprint >/dev/null 2>&1; then \
 	    echo "Formatting Markdown with dprint..."; \
-	    find $(top_srcdir) -maxdepth 2 -name '*.md' -not -path '*/node_modules/*' -print0 \
+	    find $(top_srcdir) -maxdepth 2 -name '*.md' -print0 \
 	        | xargs -0 -r dprint fmt; \
 	else \
 	    echo "dprint not found - skipping Markdown formatting." >&2; \
