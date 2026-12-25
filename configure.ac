@@ -220,8 +220,10 @@ dnl 0.24.0 encodes all five kitty keyboard enhancements, including the
 dnl associated text and the tagged release the backend forwards;
 dnl 0.25.0 folds a shifted non-letter through the legacy ctrl table;
 dnl 0.26.0 adds the OSC 5522 clipboard read callbacks, mode and paste event;
-dnl 0.26.1 replaces aborted UTF-8 prefixes with U+FFFD at the point they abort.
-PKG_CHECK_MODULES([COFFER], [coffer >= 0.26.1])
+dnl 0.26.1 replaces aborted UTF-8 prefixes with U+FFFD at the point they abort;
+dnl 0.26.2 computes script wait deadlines in 64-bit nanoseconds, not double
+dnl seconds, and shares the ConPTY 1.25.261218001 pin.
+PKG_CHECK_MODULES([COFFER], [coffer >= 0.26.2])
 
 dnl Lottie vector rasterization belongs to the host. coffer supplies the
 dnl JSON, frame and placement; portty rasterizes it with ThorVG's CPU canvas.
