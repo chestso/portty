@@ -194,6 +194,18 @@ if [ "$GOT_SHA" != "$CONPTY_NUPKG_SHA256" ]; then
 	exit 1
 fi
 
+VERSION_WANTED="package=$CONPTY_PACKAGE
+version=$CONPTY_VERSION
+url=$CONPTY_URL
+nupkg_sha256=$CONPTY_NUPKG_SHA256
+source=https://github.com/microsoft/terminal
+license=MIT"
+
+VERSION_HAVE=
+if [ -f "$DEST/VERSION" ]; then
+	VERSION_HAVE=$(cat "$DEST/VERSION")
+fi
+
 fetch_one() {
 	arch=$1
 	dir="$DEST/$arch"
@@ -202,7 +214,11 @@ fetch_one() {
 	sums="$dir/SHA256SUMS"
 
 	if [ "$FORCE" -eq 0 ] && [ -f "$dll" ] && [ -f "$host" ] && [ -f "$sums" ]; then
-		if (cd "$dir" && $SHA_TOOL -c SHA256SUMS >/dev/null 2>&1); then
+		# The checksums only prove the files match each other, not that
+		# they came from the pinned package: a version bump must still
+		# re-extract, so require the stamp to name the same lock.
+		if [ "$VERSION_HAVE" = "$VERSION_WANTED" ] &&
+			(cd "$dir" && $SHA_TOOL -c SHA256SUMS >/dev/null 2>&1); then
 			echo "fetch_conpty: $arch up to date"
 			return 0
 		fi
@@ -237,17 +253,6 @@ else
 	fetch_one "$ARCH"
 fi
 
-VERSION_WANTED="package=$CONPTY_PACKAGE
-version=$CONPTY_VERSION
-url=$CONPTY_URL
-nupkg_sha256=$CONPTY_NUPKG_SHA256
-source=https://github.com/microsoft/terminal
-license=MIT"
-
-VERSION_HAVE=
-if [ -f "$DEST/VERSION" ]; then
-	VERSION_HAVE=$(cat "$DEST/VERSION")
-fi
 if [ "$VERSION_HAVE" != "$VERSION_WANTED" ]; then
 	# Do not rewrite an up-to-date stamp: a read-only dist tree (distcheck)
 	# has the bundles and VERSION already, and mkdir/cat there would fail.
