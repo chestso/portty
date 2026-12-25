@@ -249,3 +249,19 @@ modification of all erase operations to check it.
 ### SGR font selection (10-19)
 
 The cell fields exist but neither end of the pipeline uses them — see §2.
+
+---
+
+## 4. Flaky tests
+
+### `test-pty-sync.sh` on macOS arm64
+
+The macOS arm64 CI runner intermittently fails `test-pty-sync.sh` with
+`FAIL: a frame cut off by the watchdog is not shown`: the watchdog-released
+frame's screendump differs byte-for-byte from the plain run that rendered the
+same text without DECSET 2026. Observed on the macOS run for commit `a168791`
+(GitHub Actions run 51830191159, job 160236977323); the test passes on Linux
+and usually on macOS. The comparison races the watchdog release against the
+child's `SYNCDONE` write (and the cursor/settle state at the screendump), so
+make the assertion independent of that race or let the release settle before
+capturing.
