@@ -167,7 +167,7 @@ typedef struct
     const char *font_source;
     const char *colr_debug_path;
     char **exec_argv;
-    const float font_size;
+    float font_size;
     int init_cols;
     int init_rows;
     int init_scrollback;
@@ -182,7 +182,7 @@ static void portty_args_init(PorttyArgs *args)
 {
     memset(args, 0, sizeof(*args));
     args->ft_hint_target = FT_LOAD_TARGET_LIGHT;
-    *(float *)&args->font_size = 12.0f;
+    args->font_size = 12.0f;
     args->init_cols = DEFAULT_COLS;
     args->init_rows = DEFAULT_ROWS;
     args->init_scrollback = -1;
