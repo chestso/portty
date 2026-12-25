@@ -3,8 +3,7 @@
 How portty is put together and why. For build instructions and the test
 workflow see [CONTRIBUTING.md](CONTRIBUTING.md); for the user-facing
 documentation start at [README.md](README.md) and
-[docs/features.md](docs/features.md). Image protocols have their own document:
-[docs/inline-image-architecture.md](docs/inline-image-architecture.md).
+[docs/features.md](docs/features.md).
 
 - [Layers](#layers)
 - [Source map](#source-map)
@@ -544,8 +543,7 @@ box-reduces a crop by rounded integer factors (`rend_pick_shrink_factors` +
 `rend_downscale_rgba64`, in premultiplied linear light) whenever the destination
 box is at most half the crop, and caches the variant per (image, crop, factors).
 A reduced texture holds only its crop and is drawn whole; a native texture keeps
-the requested source rect. Details:
-[docs/inline-image-architecture.md](docs/inline-image-architecture.md).
+the requested source rect.
 
 **Sixel band padding** is the related engine rule: sixel data arrives in 6-row
 bands, so the `"Pan;Pad;Ph;Pv` attributes command is what says where the picture

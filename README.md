@@ -13,7 +13,6 @@ Currently ships with coffer (terminal), SDL3 (renderer/platform), FreeType/HarfB
 - [docs/scripting.md](docs/scripting.md) — the headless script harness (`-S`)
 - [docs/emacs.md](docs/emacs.md) — GNU Emacs integration
 - [ARCHITECTURE.md](ARCHITECTURE.md) — threads, timers, the render pipeline, animation pacing, cell widths and embedded terminals
-- [docs/inline-image-architecture.md](docs/inline-image-architecture.md) — sixel, iTerm2 and kitty graphics decoding and compositing
 - [docs/native-input.md](docs/native-input.md) — why portty reads pointer buttons itself on Wayland
 - [CONTRIBUTING.md](CONTRIBUTING.md) — building, dependencies, tests and hacking
 - [BUGS.md](BUGS.md) — known issues and platform limitations
