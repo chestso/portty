@@ -145,9 +145,9 @@ static void test_sync_end_presents_at_once(void)
     ASSERT_FALSE(phold_sync_expired(&g, 5000 * MS));
 }
 
-/* A whole frame inside one chunk never shows a hold, but its end is still a
- * boundary. */
-static void test_sync_inside_one_chunk_still_ends_at_a_boundary(void)
+/* A whole frame inside one chunk never shows a hold, and its end presents at
+ * once. */
+static void test_sync_inside_one_chunk_releases_at_once(void)
 {
     PresentHold g = make();
     phold_set_sync(&g, true, 100 * MS);
@@ -156,29 +156,102 @@ static void test_sync_inside_one_chunk_still_ends_at_a_boundary(void)
     ASSERT_TRUE(may_present(&g, 100 * MS));
 }
 
-/* The boundary belongs to the frame it ended: plain output that follows
- * after a quiet spell settles as usual. */
-static void test_sync_boundary_does_not_outlive_its_frame(void)
+/* Once the session has seen synchronized output, the settle fallback is off
+ * for the rest of it: plain output presents at once. */
+static void test_sync_seen_disables_settle_for_the_session(void)
 {
     PresentHold g = make();
     phold_set_sync(&g, true, 100 * MS);
     phold_set_sync(&g, false, 100 * MS);
     phold_output(&g, 100 * MS);
-    /* Nothing was drawn, so no present cleared it. */
+    phold_presented(&g, 100 * MS);
     phold_output(&g, 300 * MS);
-    ASSERT_FALSE(may_present(&g, 300 * MS));
-    ASSERT_EQ(phold_release_ns(&g), 302 * MS);
+    ASSERT_EQ(phold_release_ns(&g), 0);
+    ASSERT_TRUE(may_present(&g, 300 * MS));
 }
 
-/* A present clears the boundary the same way. */
-static void test_sync_boundary_clears_on_present(void)
+/* The latch is per session, not per frame: a present does not bring the
+ * settle window back. */
+static void test_sync_seen_survives_a_present(void)
 {
     PresentHold g = make();
     phold_set_sync(&g, true, 100 * MS);
-    phold_set_sync(&g, false, 101 * MS);
+    phold_set_sync(&g, false, 100 * MS);
+    phold_output(&g, 100 * MS);
     phold_presented(&g, 101 * MS);
     phold_output(&g, 101 * MS + 500000);
-    ASSERT_EQ(phold_release_ns(&g), 103 * MS + 500000);
+    ASSERT_EQ(phold_release_ns(&g), 0);
+    ASSERT_TRUE(may_present(&g, 101 * MS + 500000));
+}
+
+/* After the session latch, flood spacing still spaces presents. */
+static void test_sync_seen_flood_spacing_still_applies(void)
+{
+    PresentHold g = make();
+    phold_set_sync(&g, true, 100 * MS);
+    phold_set_sync(&g, false, 100 * MS);
+    phold_output(&g, 100 * MS);
+    phold_presented(&g, 100 * MS);
+    phold_set_flooding(&g, true);
+    phold_output(&g, 105 * MS);
+    ASSERT_FALSE(may_present(&g, 105 * MS));
+    ASSERT_EQ(phold_release_ns(&g), 112 * MS);
+    ASSERT_TRUE(may_present(&g, 112 * MS));
+}
+
+/* The latch disables only the settle fallback; a later synchronized frame is
+ * still held until its end marker or the watchdog. */
+static void test_sync_can_begin_again_after_latch(void)
+{
+    PresentHold g = make();
+    phold_set_sync(&g, true, 100 * MS);
+    phold_set_sync(&g, false, 100 * MS);
+    phold_output(&g, 100 * MS);
+    phold_presented(&g, 101 * MS);
+    phold_set_sync(&g, true, 300 * MS);
+    phold_output(&g, 300 * MS);
+    ASSERT_FALSE(may_present(&g, 350 * MS));
+    ASSERT_EQ(phold_release_ns(&g), 1300 * MS);
+    ASSERT_TRUE(phold_sync_expired(&g, 1300 * MS));
+}
+
+/* present_settle = false: no settle wait from startup; flood spacing still
+ * applies. */
+static void test_present_settle_off_presents_at_once(void)
+{
+    PresentHoldConfig cfg = {
+        .settle_ns = 0,
+        .max_hold_ns = 0,
+        .flood_interval_ns = 12 * MS,
+        .sync_timeout_ns = 1000 * MS,
+    };
+    PresentHold g;
+    phold_init(&g, &cfg);
+    phold_output(&g, 100 * MS);
+    ASSERT_EQ(phold_release_ns(&g), 0);
+    ASSERT_TRUE(may_present(&g, 100 * MS));
+
+    phold_presented(&g, 102 * MS);
+    phold_set_flooding(&g, true);
+    phold_output(&g, 111 * MS + 500000);
+    ASSERT_EQ(phold_release_ns(&g), 114 * MS); /* 102 + 12 */
+}
+
+/* present_settle = false does not touch the synchronized-output hold. */
+static void test_present_settle_off_still_holds_sync(void)
+{
+    PresentHoldConfig cfg = {
+        .settle_ns = 0,
+        .max_hold_ns = 0,
+        .flood_interval_ns = 12 * MS,
+        .sync_timeout_ns = 1000 * MS,
+    };
+    PresentHold g;
+    phold_init(&g, &cfg);
+    phold_set_sync(&g, true, 100 * MS);
+    phold_output(&g, 100 * MS);
+    ASSERT_FALSE(may_present(&g, 500 * MS));
+    ASSERT_EQ(phold_release_ns(&g), 1100 * MS);
 }
 
 /* Synchronized output outranks flood spacing: no present while held. */
@@ -209,9 +282,13 @@ int main(int argc, char *argv[])
     RUN_TEST(test_flooding_and_settling_both_apply);
     RUN_TEST(test_sync_holds_the_present_until_it_expires);
     RUN_TEST(test_sync_end_presents_at_once);
-    RUN_TEST(test_sync_inside_one_chunk_still_ends_at_a_boundary);
-    RUN_TEST(test_sync_boundary_does_not_outlive_its_frame);
-    RUN_TEST(test_sync_boundary_clears_on_present);
+    RUN_TEST(test_sync_inside_one_chunk_releases_at_once);
+    RUN_TEST(test_sync_seen_disables_settle_for_the_session);
+    RUN_TEST(test_sync_seen_survives_a_present);
+    RUN_TEST(test_sync_seen_flood_spacing_still_applies);
+    RUN_TEST(test_sync_can_begin_again_after_latch);
+    RUN_TEST(test_present_settle_off_presents_at_once);
+    RUN_TEST(test_present_settle_off_still_holds_sync);
     RUN_TEST(test_sync_wins_over_flooding);
 
     TEST_SUMMARY();

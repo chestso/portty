@@ -231,14 +231,17 @@ may present:
   present waits until the burst has been quiet that long;
 - a burst never holds a present more than 12 ms (`PRESENT_MAX_HOLD_NS`) from its
   first unpresented chunk, so a continuous stream still presents at ~80 fps;
+- the settle fallback is for programs that do not use synchronized output. Once
+  the session has seen synchronized output (`sync_seen` is set by the first
+  `?2026h`), the fallback is off for the rest of the session: an unpresented
+  chunk presents at once;
 - while the flood guard is draining a backlog, presents are also
   `PRESENT_FLOOD_GAP_NS` apart;
 - while the application holds synchronized output nothing presents, whatever
   else asks for a redraw (a blink tick, hover, a panel). coffer withholds the
   damage too, but a present forced by something else redraws from live state,
   and the hold is the one place that says "never present mid-frame". The end
-  marker is the application's own boundary: the frame presents at once, with no
-  settle window.
+  marker is the application's own boundary: the frame presents at once.
 
 A program that holds synchronized output and never ends the frame would freeze
 the screen, so the hold is cut off after `PRESENT_SYNC_TIMEOUT_NS` (1 s):
@@ -795,17 +798,17 @@ display clipboard.
 from `src/`. Modules written to be testable without a GPU are kept free of SDL
 on purpose:
 
-| Module                   | Test                               | What it checks                                     |
-| ------------------------ | ---------------------------------- | -------------------------------------------------- |
-| `timer.c`                | `test_timer`                       | epochs, stale events, one-shots, the deadline grid |
-| `frame_pacer.c`          | `test_frame_pacer`                 | cadence against a simulated display, modes, stalls |
-| `present_hold.c`         | `test_present_hold`                | settle window, cap, flood spacing, burst restarts  |
-| `portty_pace_trace.c`    | `test_pace_trace`                  | trace format and file round trip                   |
-| `scripts/pace-report.sh` | `test-pace-report.sh`              | the hold histogram on hand-built traces            |
-| Lottie bridge            | `test_lottie`, `test_lottie_cache` | APC to placements; sampling by presentation time   |
-| `lottie_raster.c`        | `test_lottie_raster`               | CPU frames, sink buffers, seek, resize, teardown   |
-| Lottie scene             | `test-lottie-render.sh`            | exact raster extent and color, display migration   |
-| script parser            | `test_debug_script`                | extension commands against a fake host             |
+| Module                   | Test                               | What it checks                                               |
+| ------------------------ | ---------------------------------- | ------------------------------------------------------------ |
+| `timer.c`                | `test_timer`                       | epochs, stale events, one-shots, the deadline grid           |
+| `frame_pacer.c`          | `test_frame_pacer`                 | cadence against a simulated display, modes, stalls           |
+| `present_hold.c`         | `test_present_hold`                | settle fallback until sync is seen, flood spacing, sync hold |
+| `portty_pace_trace.c`    | `test_pace_trace`                  | trace format and file round trip                             |
+| `scripts/pace-report.sh` | `test-pace-report.sh`              | the hold histogram on hand-built traces                      |
+| Lottie bridge            | `test_lottie`, `test_lottie_cache` | APC to placements; sampling by presentation time             |
+| `lottie_raster.c`        | `test_lottie_raster`               | CPU frames, sink buffers, seek, resize, teardown             |
+| Lottie scene             | `test-lottie-render.sh`            | exact raster extent and color, display migration             |
+| script parser            | `test_debug_script`                | extension commands against a fake host                       |
 
 Run the suite with `make check` from a build directory. Anything that depends
 on compositing or on a real display's timing is checked with a debug script and

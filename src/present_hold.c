@@ -16,15 +16,23 @@ void phold_init(PresentHold *g, const PresentHoldConfig *cfg)
     *g = (PresentHold){ .cfg = *cfg };
 }
 
+/* The settle fallback is for programs that do not use synchronized output.
+ * Once the session has seen DECSET 2026, frames have their own boundary and
+ * the fallback is off; a zero settle or max_hold disables it from startup
+ * (`present_settle = false`). */
+static bool settle_active(const PresentHold *g)
+{
+    return !g->sync_seen && g->cfg.settle_ns > 0 && g->cfg.max_hold_ns > 0;
+}
+
 /* A chunk after a quiet spell starts a new burst, even when the previous one
  * was never presented (it produced nothing to draw): the cap counts from the
- * first chunk that is still waiting, and a boundary belongs to one burst. */
+ * first chunk that is still waiting. */
 static void note_output(PresentHold *g, uint64_t now_ns)
 {
-    if (!g->pending || now_ns - g->last_output_ns >= g->cfg.settle_ns) {
+    if (!settle_active(g) || !g->pending ||
+        now_ns - g->last_output_ns >= g->cfg.settle_ns)
         g->burst_start_ns = now_ns;
-        g->boundary = false;
-    }
     g->pending = true;
     g->last_output_ns = now_ns;
 }
@@ -40,11 +48,11 @@ void phold_set_sync(PresentHold *g, bool active, uint64_t now_ns)
         return;
     g->syncing = active;
     if (active) {
+        g->sync_seen = true;
         g->sync_start_ns = now_ns;
         return;
     }
     note_output(g, now_ns);
-    g->boundary = true;
 }
 
 bool phold_syncing(const PresentHold *g)
@@ -60,7 +68,6 @@ bool phold_sync_expired(const PresentHold *g, uint64_t now_ns)
 void phold_presented(PresentHold *g, uint64_t now_ns)
 {
     g->pending = false;
-    g->boundary = false;
     g->last_present_ns = now_ns;
 }
 
@@ -74,7 +81,7 @@ uint64_t phold_release_ns(const PresentHold *g)
     if (g->syncing)
         return g->sync_start_ns + g->cfg.sync_timeout_ns;
     uint64_t at = 0;
-    if (g->pending && !g->boundary) {
+    if (settle_active(g) && g->pending) {
         uint64_t settled = g->last_output_ns + g->cfg.settle_ns;
         uint64_t capped = g->burst_start_ns + g->cfg.max_hold_ns;
         at = settled < capped ? settled : capped;
