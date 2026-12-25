@@ -63,7 +63,7 @@ def wait_script():
         line += b
 
 
-out("\x1b[2J\x1b[H")
+out("\x1b[2J\x1b[H\x1b[?12l")
 time.sleep(0.3)  # the clear presents and settles
 before = presents()
 out("\x1b[?2026h")
@@ -95,9 +95,11 @@ elif mode == "hung":
     late = presents() - before
     with open(result, "w") as f:
         f.write("%d %d\n" % (early, late))
-    out("SYNCDONE\r\n")
+    # No trailing newline: wait-for matching the text then means the cursor
+    # is right after it, whatever chunking the PTY delivered.
+    out("SYNCDONE")
 elif mode == "dies":
-    out("ABANDONED\r\n")
+    out("ABANDONED")
 PY
 
 # Forced redraws: a panel opening and closing marks the screen dirty.
@@ -171,28 +173,33 @@ fi
 # --- What an abandoned frame leaves on screen. A capture bypasses the present
 # hold, so it shows whether the engine still withholds the frame: the picture
 # must equal the one from a program that drew the same text with no 2026.
+# Both sides disable cursor blink (?12l) and stop the text at the needle
+# without a trailing newline, so the capture does not depend on the blink
+# phase or on a newline still in transit when wait-for matches.
 plain() {
-	# plain <name> <text>
-	printf 'await-exit 10\nscreendump %s/%s.png\nquit\n' "$tmp" "$1" >"$tmp/$1.sh"
+	# plain <name> <text> <needle>
+	printf 'wait-for %s 10\nscreendump %s/%s.png\nquit\n' "$3" "$tmp" "$1" \
+		>"$tmp/$1.sh"
 	cat >"$tmp/$1.py" <<PY
 import os
-os.write(1, b"\x1b[2J\x1b[H$2")
+os.write(1, b"\x1b[2J\x1b[H\x1b[?12l$2")
 PY
 	SDL_VIDEODRIVER=dummy "$bin" -S "$tmp/$1.sh" python3 "$tmp/$1.py" \
 		>"$tmp/$1.log" 2>&1
 }
 
 # The watchdog's frame shows the text the program drew.
-plain hung-plain 'GO\r\nSYNCDONE\r\n'
+plain hung-plain 'GO\r\nSYNCDONE' SYNCDONE
 if ! cmp -s "$tmp/hung.png" "$tmp/hung-plain.png"; then
 	echo "FAIL: a frame cut off by the watchdog is not shown"
 	fail=1
 fi
 
 # A program that dies mid-frame: the script after await-exit sees it.
-printf 'await-exit 10\nscreendump %s/dies.png\nquit\n' "$tmp" >"$tmp/dies.sh"
+printf 'await-exit 10\nwait-for ABANDONED 10\nscreendump %s/dies.png\nquit\n' \
+	"$tmp" >"$tmp/dies.sh"
 if run dies "$tmp/dies.sh" dies; then
-	plain dies-plain 'ABANDONED\r\n'
+	plain dies-plain 'ABANDONED' ABANDONED
 	if ! cmp -s "$tmp/dies.png" "$tmp/dies-plain.png"; then
 		echo "FAIL: a frame left open by a dead program is not shown"
 		fail=1
