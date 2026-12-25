@@ -4,6 +4,6 @@
 # coffer and portty. Update it with scripts/update_conpty.py; do not edit
 # the version by hand without updating the hash.
 CONPTY_PACKAGE=Microsoft.Windows.Console.ConPTY
-CONPTY_VERSION=1.25.261109001
-CONPTY_NUPKG_SHA256=3d77f535df848e44225c2a8912ac844fecb23f3057732b639f3034b587496f09
-CONPTY_URL=https://api.nuget.org/v3-flatcontainer/microsoft.windows.console.conpty/1.25.261109001/microsoft.windows.console.conpty.1.25.261109001.nupkg
+CONPTY_VERSION=1.25.261218001
+CONPTY_NUPKG_SHA256=86e2d70f26646b6d717471d31d3c66651de9c2d96fd3e893a798e1682c9054ed
+CONPTY_URL=https://api.nuget.org/v3-flatcontainer/microsoft.windows.console.conpty/1.25.261218001/microsoft.windows.console.conpty.1.25.261218001.nupkg
