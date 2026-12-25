@@ -11,7 +11,6 @@ Currently ships with coffer (terminal), SDL3 (renderer/platform), FreeType/HarfB
 - [docs/features.md](docs/features.md) — the full feature list
 - [docs/usage.md](docs/usage.md) — running portty, CLI flags, keys, configuration, terminal reset, clipboard reads, diagnostics and terminfo
 - [docs/scripting.md](docs/scripting.md) — the headless script harness (`-S`)
-- [docs/keyboard.md](docs/keyboard.md) — Ctrl encoding and the kitty keyboard protocol
 - [docs/emacs.md](docs/emacs.md) — GNU Emacs integration
 - [ARCHITECTURE.md](ARCHITECTURE.md) — threads, timers, the render pipeline, animation pacing, cell widths and embedded terminals
 - [docs/inline-image-architecture.md](docs/inline-image-architecture.md) — sixel, iTerm2 and kitty graphics decoding and compositing

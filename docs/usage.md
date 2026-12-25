@@ -1,6 +1,6 @@
 # Using portty
 
-Running, configuring and operating portty. Related pages: [keyboard.md](keyboard.md), [scripting.md](scripting.md), [emacs.md](emacs.md) and [features.md](features.md).
+Running, configuring and operating portty. Related pages: [scripting.md](scripting.md), [emacs.md](emacs.md) and [features.md](features.md).
 
 ## Running
 
