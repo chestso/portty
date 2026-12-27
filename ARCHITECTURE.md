@@ -102,17 +102,22 @@ present. Wayland decorations come from libdecor. There is no renderer vtable:
 decoded as they enter the atlas, because SDL linearises draw and vertex colours
 on this path but not sampled texels — without the decode, the present-time
 encode washes colour emoji out. White text-coverage texels are gamma-invariant,
-so text is unaffected. Image texels are pre-linearised the same way and tagged
-`SRGB_LINEAR`: a linear value held in 8 bits collapses the darks (sRGB 13..17
-share one level), so the 16-bit channels keep a dark gradient intact through the
-composite and the present-time encode. Images upload `RGBA64` once per image.
-Lottie frames, re-uploaded every animation tick, stay 8-bit sRGB and are decoded
-at draw time by a fragment shader (`src/shaders/srgb8_decode.frag.glsl`): the
-upload is half the bytes and needs no CPU conversion. Its lookup table carries
-the values the `RGBA64_FLOAT` (RGBA16F) upload writes — half-float rounding
-included — so both uploads composite identically; the 16-bit upload remains the
-fallback where SPIR-V is unavailable (D3D12/Metal) or the renderer output is
-linear (SDL would decode the texels itself).
+so text is unaffected. Image texels stay 8-bit sRGB and upload once per image
+into a GPU texture with an sRGB format (`R8G8B8A8_UNORM_SRGB`), so the sampler
+converts each texel to linear light before filtering and blending; the SDL
+texture around it is `RGBA32` tagged `SRGB_LINEAR`. Where that GPU format cannot
+be used, images fall back to an `RGBA16F` upload pre-linearised on the CPU in a
+reused staging buffer: a linear value held in 8 bits collapses the darks (sRGB
+13..17 share one level), so the half-float channels keep a dark gradient intact
+through the composite and the present-time encode. Lottie frames, re-uploaded
+every animation tick, use the same GPU sRGB texture when available; otherwise
+they stay 8-bit sRGB and are decoded at draw time by a fragment shader
+(`src/shaders/srgb8_decode.frag.glsl`): the upload is half the bytes and needs
+no CPU conversion. Its lookup table carries the values the `RGBA64_FLOAT`
+(RGBA16F) upload writes — half-float rounding included — so both uploads
+composite identically; the 16-bit upload remains the fallback where neither the
+GPU format nor SPIR-V is available, or the renderer output is linear (SDL would
+decode the texels itself).
 
 On the 8-bit path the rasterizer draws straight into a persistent transfer
 buffer the GPU copies from (`rend_sdl3_upload.c`), so a tick costs no CPU copy:
@@ -550,7 +555,7 @@ their raster to the cell grid, which is the path every protocol supports.
 **Minification is the renderer's job, not the sampler's.** SDL's 2D renderer
 samples with one fixed 2×2 tap and has no mip levels, so `image_get_texture`
 box-reduces a crop by rounded integer factors (`rend_pick_shrink_factors` +
-`rend_downscale_rgba64`, in premultiplied linear light) whenever the destination
+`rend_downscale_rgba16f`, in premultiplied linear light) whenever the destination
 box is at most half the crop, and caches the variant per (image, crop, factors).
 A reduced texture holds only its crop and is drawn whole; a native texture keeps
 the requested source rect.

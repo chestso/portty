@@ -50,8 +50,8 @@ static void test_rgba_downscale_stride_region(void);
 static void test_rgba_downscale_drops_partial_block(void);
 static void test_rgba_downscale_premultiplied_alpha(void);
 static void test_rgba_downscale_linear_light(void);
-static void test_linearize_rgba64_roundtrip(void);
 static void test_linear_upload_lut_matches_rgba16f(void);
+static float test_half_to_float(uint16_t h);
 
 /* Cursor shape geometry inside the cursor's cell box. */
 static void test_cursor_shape_rect(void);
@@ -1481,7 +1481,6 @@ int main(int argc, char *argv[])
     RUN_TEST(test_rgba_downscale_drops_partial_block);
     RUN_TEST(test_rgba_downscale_premultiplied_alpha);
     RUN_TEST(test_rgba_downscale_linear_light);
-    RUN_TEST(test_linearize_rgba64_roundtrip);
     RUN_TEST(test_linear_upload_lut_matches_rgba16f);
     RUN_TEST(test_apply_glyph_layout_passthrough);
     RUN_TEST(test_apply_glyph_layout_center_only);
@@ -1764,7 +1763,7 @@ static void test_rgba_downscale_premultiplied_alpha(void)
 }
 
 // The linear-light reduction averages after the sRGB decode and writes
-// 16-bit linear channels, then the scene blit re-encodes. Averaging the sRGB
+// RGBA16F half floats, then the scene blit re-encodes. Averaging the sRGB
 // bytes instead would darken a downscaled image relative to the GPU path.
 static void test_rgba_downscale_linear_light(void)
 {
@@ -1777,11 +1776,16 @@ static void test_rgba_downscale_linear_light(void)
     }
 
     int w = 0, h = 0;
-    uint8_t *lin = rend_downscale_rgba64(src, 2, 2, 2, 2, 2, &w, &h);
+    uint8_t *lin = rend_downscale_rgba16f(src, 2, 2, 2, 2, 2, &w, &h);
     ASSERT_NOT_NULL(lin);
     uint16_t *px = (uint16_t *)lin;
-    ASSERT_EQ(px[0], (uint16_t)(rend_srgb_to_linear(128) * 65535.0f + 0.5f));
-    ASSERT_EQ(px[3], 65535);
+    float expected = (float)(int)(rend_srgb_to_linear(128) * 65535.0f + 0.5f) / 65535.0f;
+    float got = test_half_to_float(px[0]);
+    ASSERT_TRUE(fabsf(got - expected) < 0.001f);
+    ASSERT_EQ(px[0], px[1]);
+    ASSERT_EQ(px[0], px[2]);
+    ASSERT_EQ(test_half_to_float(px[3]), 1.0f);
+    ASSERT_EQ(rend_linear_to_srgb(got), 128);
 
     uint8_t *srgb = rend_downscale_rgba(src, 2, 2, 2, 2, 2, &w, &h);
     ASSERT_NOT_NULL(srgb);
@@ -1789,32 +1793,6 @@ static void test_rgba_downscale_linear_light(void)
 
     free(lin);
     free(srgb);
-}
-
-// Every 8-bit sRGB level must survive the decode into the linear upload
-// texture and the scene's re-encode. The linear encoding compresses the
-// darks, so a linear value held in 8 bits collapses sRGB 13..17 into one
-// level and bands a dark gradient; 16 bits per channel keep them distinct.
-static void test_linearize_rgba64_roundtrip(void)
-{
-    uint8_t src[256 * 4];
-    uint8_t dst[256 * 8];
-    for (int i = 0; i < 256; i++) {
-        src[i * 4 + 0] = (uint8_t)i;
-        src[i * 4 + 1] = (uint8_t)i;
-        src[i * 4 + 2] = (uint8_t)i;
-        src[i * 4 + 3] = (uint8_t)i;
-    }
-
-    rend_linearize_rgba64(src, dst, 256, 1);
-    uint16_t *px = (uint16_t *)dst;
-    for (int i = 0; i < 256; i++) {
-        ASSERT_EQ(px[i * 4 + 0], (uint16_t)(rend_srgb_to_linear((uint8_t)i) * 65535.0f + 0.5f));
-        ASSERT_EQ(px[i * 4 + 1], px[i * 4 + 0]);
-        ASSERT_EQ(px[i * 4 + 2], px[i * 4 + 0]);
-        ASSERT_EQ(px[i * 4 + 3], (uint16_t)(i * 257));
-        ASSERT_EQ(rend_linear_to_srgb(px[i * 4 + 0] / 65535.0f), (uint8_t)i);
-    }
 }
 
 /* The GPU decode shader replaces the CPU linearize for the 8-bit Lottie

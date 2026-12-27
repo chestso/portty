@@ -33,6 +33,18 @@
 #define IMAGE_VARIANTS_MAX 4
 #define LOTTIE_CACHE_MAX   64
 
+// How an upload texture's pixels are stored for the active compositing
+// space. Lottie frames use every value; images use UPLOAD_SRGB8 on the legacy
+// path and UPLOAD_SRGB8_GPU or UPLOAD_LINEAR16F on the linear path.
+typedef enum
+{
+    UPLOAD_SRGB8 = 0,    /* 8-bit sRGB bytes, drawn as-is (legacy sRGB blend) */
+    UPLOAD_SRGB8_DECODE, /* 8-bit sRGB bytes, decoded by the draw shader */
+    UPLOAD_SRGB8_GPU,    /* 8-bit sRGB bytes in an sRGB GPU texture: the
+                          * sampler decodes each texel to linear light */
+    UPLOAD_LINEAR16F,    /* RGBA16F linear */
+} UploadFormat;
+
 // One cached image texture. kx == ky == 1 is the native upload of the whole
 // pixel buffer; otherwise the entry is a CPU box-reduced crop of
 // src_w x src_h at src_x/src_y, shrunk by kx/ky — see image_get_texture.
@@ -44,8 +56,11 @@ typedef struct ImageCacheEntry
                       * image_identity) — the id alone is not unique
                       * across the protocols */
     uint32_t version;
-    int w, h;      /* texture size in pixels */
-    bool linear16; /* texture carries 16-bit linear channels (RGBA64) */
+    int w, h;                    /* texture size in pixels */
+    UploadFormat upload;         /* how texture's pixels are stored */
+    SDL_GPUTexture *gpu_texture; /* inner GPU texture for UPLOAD_SRGB8_GPU,
+                                  * owned separately from the SDL texture */
+    bool gpu_failed;             /* GPU texture creation failed for this image */
     int kx, ky;
     int src_x, src_y, src_w, src_h;
 } ImageCacheEntry;
@@ -60,20 +75,11 @@ typedef struct PanelRender
     int w, h;         // pixel size of tex (single source of truth)
 } PanelRender;
 
-// How an upload texture's pixels are stored for the active compositing
-// space. Lottie frames use every value; images only the two 16-bit linear
-// ones (and UPLOAD_SRGB8 on the legacy path).
-typedef enum
-{
-    UPLOAD_SRGB8 = 0,    /* 8-bit sRGB bytes, drawn as-is (legacy sRGB blend) */
-    UPLOAD_SRGB8_DECODE, /* 8-bit sRGB bytes, decoded by the draw shader */
-    UPLOAD_LINEAR16,     /* RGBA64 linear, uploaded once (images) */
-    UPLOAD_LINEAR16F,    /* RGBA16F linear, re-uploaded every tick (Lottie) */
-} UploadFormat;
-
 typedef struct LottieCacheEntry
 {
     SDL_Texture *texture;
+    SDL_GPUTexture *gpu_texture; /* inner GPU texture for UPLOAD_SRGB8_GPU */
+    bool gpu_failed;             /* GPU texture creation failed for this one */
     uint64_t handle;
     uint32_t raster_rev;
     int w, h;
@@ -85,6 +91,8 @@ typedef struct RendererSdl3Data
 {
     SDL_Renderer *renderer;
     SDL_Window *window;
+    SDL_GPUDevice *gpu_device; /* renderer's GPU device, NULL off the GPU path */
+    bool gpu_srgb_decode;      /* R8G8B8A8_UNORM_SRGB textures usable for sampling */
     FontBackend *font;
     int cell_width;
     int cell_height;
@@ -170,6 +178,8 @@ typedef struct RendererSdl3Data
     LottieRaster *lottie_raster;
     uint8_t *lottie_staging;
     size_t lottie_staging_cap;
+    uint8_t *image_staging;
+    size_t image_staging_cap;
 
     /* Persistent host staging for texture uploads (see rend_sdl3_upload.h). */
     RendGpuUpload upload;

@@ -253,40 +253,115 @@ static void draw_strikethrough(SDL_Renderer *renderer, int x, int y, int width,
 static void image_cache_clear(RendererSdl3Data *data);
 static void lottie_cache_clear(RendererSdl3Data *data);
 
-// Linearize RGBA data for upload to the linear render target.
-// On the linear-light path (linear_ok), SDL samples textures as-is without
-// sRGB decode, so we must pre-linearize sixel/lottie RGBA to match how
-// color glyphs are linearized in the atlas. Returns a heap-allocated RGBA64
-// buffer with 16-bit linear channels that the caller must free, or NULL if
-// linearization isn't needed.
-static uint8_t *linearize_for_upload(RendererSdl3Data *data, const uint8_t *src,
-                                     int w, int h)
+// Destroy an upload texture and, when it wraps one, its inner GPU texture.
+// SDL_DestroyTexture does not free a GPU texture supplied through
+// SDL_PROP_TEXTURE_CREATE_GPU_TEXTURE_POINTER, so release it afterwards.
+static void upload_texture_destroy(RendererSdl3Data *data, SDL_Texture **texture,
+                                   SDL_GPUTexture **gpu_texture)
 {
-    if (!data->linear_ok)
-        return NULL;
-    uint8_t *copy = malloc((size_t)w * h * 8u);
-    if (!copy)
-        return NULL;
-    rend_linearize_rgba64(src, copy, w, h);
-    return copy;
+    if (texture && *texture) {
+        SDL_DestroyTexture(*texture);
+        *texture = NULL;
+    }
+    if (gpu_texture && *gpu_texture) {
+        if (data && data->gpu_device)
+            SDL_ReleaseGPUTexture(data->gpu_device, *gpu_texture);
+        *gpu_texture = NULL;
+    }
+}
+
+// Convert RGBA8 sRGB pixels to RGBA16F linear in a staging buffer reused
+// across uploads. Used when the GPU cannot decode the image's sRGB texels.
+static const uint8_t *image_linearize_rgba16f(RendererSdl3Data *data,
+                                              const uint8_t *src, int w, int h)
+{
+    size_t need = (size_t)w * (size_t)h * 8u;
+    if (data->image_staging_cap < need) {
+        uint8_t *staging = realloc(data->image_staging, need);
+        if (!staging)
+            return NULL;
+        data->image_staging = staging;
+        data->image_staging_cap = need;
+    }
+    rend_linearize_rgba16f(src, data->image_staging, w, h);
+    return data->image_staging;
 }
 
 // Bytes per pixel an upload texture of `format` takes, for the update pitch.
 static size_t upload_bpp(UploadFormat format)
 {
-    return (format == UPLOAD_LINEAR16 || format == UPLOAD_LINEAR16F) ? 8u : 4u;
+    return format == UPLOAD_LINEAR16F ? 8u : 4u;
 }
 
-// Create an upload texture for `format`. UPLOAD_SRGB8 and UPLOAD_SRGB8_DECODE
-// are plain 8-bit RGBA32 textures: the first is drawn untouched (legacy sRGB
-// blending), the second is decoded by the Lottie draw shader. The two linear
-// formats carry 16-bit channels and are tagged SRGB_LINEAR so SDL hands them
-// to the linear target unchanged. Only RGBA16F is a texture format the GPU
-// renderer accepts directly; integer RGBA64 makes SDL convert every upload in
-// software.
-static SDL_Texture *upload_texture_create(RendererSdl3Data *data, int w, int h,
-                                          UploadFormat format)
+// The upload format for an image texture. Reduced copies are CPU box averages
+// already produced in linear light (RGBA16F); native images upload plain
+// 8-bit sRGB texels when the GPU can decode them on sample, and fall back to
+// the same RGBA16F staging conversion otherwise. Off the linear path the
+// bytes are drawn as-is.
+static UploadFormat image_upload_format(const RendererSdl3Data *data,
+                                        bool reduced, bool gpu_failed)
 {
+    if (!data->linear_ok)
+        return UPLOAD_SRGB8;
+    if (!reduced && data->gpu_srgb_decode && !gpu_failed)
+        return UPLOAD_SRGB8_GPU;
+    return UPLOAD_LINEAR16F;
+}
+
+// Create an upload texture for `format`, filling *out_gpu with the inner GPU
+// texture when the format wraps one. UPLOAD_SRGB8 and UPLOAD_SRGB8_DECODE are
+// plain 8-bit RGBA32 textures: the first is drawn untouched (legacy sRGB
+// blending), the second is decoded by the Lottie draw shader.
+// UPLOAD_SRGB8_GPU is an RGBA32 SDL texture around an R8G8B8A8_UNORM_SRGB GPU
+// texture: the sampler converts each texel to linear light before blending.
+// UPLOAD_LINEAR16F is the RGBA16F format the GPU renderer accepts directly; it
+// is tagged SRGB_LINEAR so SDL hands it to the linear target unchanged.
+static SDL_Texture *upload_texture_create(RendererSdl3Data *data, int w, int h,
+                                          UploadFormat format,
+                                          SDL_GPUTexture **out_gpu)
+{
+    if (out_gpu)
+        *out_gpu = NULL;
+    if (format == UPLOAD_SRGB8_GPU) {
+        if (!data->gpu_device)
+            return NULL;
+        SDL_GPUTextureCreateInfo info;
+        SDL_zero(info);
+        info.type = SDL_GPU_TEXTURETYPE_2D;
+        info.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB;
+        info.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
+        info.width = (Uint32)w;
+        info.height = (Uint32)h;
+        info.layer_count_or_depth = 1;
+        info.num_levels = 1;
+        SDL_GPUTexture *gpu = SDL_CreateGPUTexture(data->gpu_device, &info);
+        if (!gpu)
+            return NULL;
+        SDL_PropertiesID props = SDL_CreateProperties();
+        if (!props) {
+            SDL_ReleaseGPUTexture(data->gpu_device, gpu);
+            return NULL;
+        }
+        SDL_SetNumberProperty(props, SDL_PROP_TEXTURE_CREATE_FORMAT_NUMBER,
+                              SDL_PIXELFORMAT_RGBA32);
+        SDL_SetNumberProperty(props, SDL_PROP_TEXTURE_CREATE_COLORSPACE_NUMBER,
+                              SDL_COLORSPACE_SRGB_LINEAR);
+        SDL_SetNumberProperty(props, SDL_PROP_TEXTURE_CREATE_ACCESS_NUMBER,
+                              SDL_TEXTUREACCESS_STATIC);
+        SDL_SetNumberProperty(props, SDL_PROP_TEXTURE_CREATE_WIDTH_NUMBER, w);
+        SDL_SetNumberProperty(props, SDL_PROP_TEXTURE_CREATE_HEIGHT_NUMBER, h);
+        SDL_SetPointerProperty(props, SDL_PROP_TEXTURE_CREATE_GPU_TEXTURE_POINTER,
+                               gpu);
+        SDL_Texture *tex = SDL_CreateTextureWithProperties(data->renderer, props);
+        SDL_DestroyProperties(props);
+        if (!tex) {
+            SDL_ReleaseGPUTexture(data->gpu_device, gpu);
+            return NULL;
+        }
+        if (out_gpu)
+            *out_gpu = gpu;
+        return tex;
+    }
     if (format == UPLOAD_SRGB8 || format == UPLOAD_SRGB8_DECODE)
         return SDL_CreateTexture(data->renderer, SDL_PIXELFORMAT_RGBA32,
                                  SDL_TEXTUREACCESS_STATIC, w, h);
@@ -294,9 +369,7 @@ static SDL_Texture *upload_texture_create(RendererSdl3Data *data, int w, int h,
     if (!props)
         return NULL;
     SDL_SetNumberProperty(props, SDL_PROP_TEXTURE_CREATE_FORMAT_NUMBER,
-                          format == UPLOAD_LINEAR16F
-                              ? SDL_PIXELFORMAT_RGBA64_FLOAT
-                              : SDL_PIXELFORMAT_RGBA64);
+                          SDL_PIXELFORMAT_RGBA64_FLOAT);
     SDL_SetNumberProperty(props, SDL_PROP_TEXTURE_CREATE_COLORSPACE_NUMBER,
                           SDL_COLORSPACE_SRGB_LINEAR);
     SDL_SetNumberProperty(props, SDL_PROP_TEXTURE_CREATE_ACCESS_NUMBER,
@@ -375,6 +448,8 @@ bool rend_sdl3_init(RendererSdl3Data *data, SDL_Window *window_handle,
 {
     data->window = window_handle;
     data->renderer = renderer_handle;
+    data->gpu_device = NULL;
+    data->gpu_srgb_decode = false;
 
     // Initialize fields
     data->font = NULL;
@@ -407,6 +482,8 @@ bool rend_sdl3_init(RendererSdl3Data *data, SDL_Window *window_handle,
     data->lottie_defer = true;
     data->lottie_staging = NULL;
     data->lottie_staging_cap = 0;
+    data->image_staging = NULL;
+    data->image_staging_cap = 0;
     data->linear_target = NULL;
     data->linear_w = 0;
     data->linear_h = 0;
@@ -426,6 +503,22 @@ bool rend_sdl3_init(RendererSdl3Data *data, SDL_Window *window_handle,
     term_colors_init(&data->colors, conf);
     vlog("Renderer '%s': linear-light compositing %s\n", rname ? rname : "(null)",
          data->linear_ok ? "enabled" : "disabled (sRGB blending)");
+
+    // Whether the GPU can decode 8-bit sRGB texels itself before filtering
+    // and blending. Decided once: images upload plain RGBA8 bytes through an
+    // R8G8B8A8_UNORM_SRGB GPU texture when the format is supported for
+    // sampling, and are converted to RGBA16F on the CPU otherwise.
+    data->gpu_device = SDL_GetGPURendererDevice(data->renderer);
+    data->gpu_srgb_decode =
+        data->linear_ok && data->gpu_device &&
+        SDL_GPUTextureSupportsFormat(data->gpu_device,
+                                     SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB,
+                                     SDL_GPU_TEXTURETYPE_2D,
+                                     SDL_GPU_TEXTUREUSAGE_SAMPLER);
+    vlog("Image upload: %s\n",
+         !data->linear_ok        ? "8-bit sRGB (legacy blending)"
+         : data->gpu_srgb_decode ? "8-bit sRGB, GPU sRGB decode"
+                                 : "8-bit sRGB, RGBA16F fallback");
 
     // GPU model + driver for the diagnostics report (portable; "gpu" driver only).
     capture_sdl_gpu_info(data);
@@ -508,6 +601,9 @@ void rend_sdl3_destroy(RendererSdl3Data *data)
     free(data->lottie_staging);
     data->lottie_staging = NULL;
     data->lottie_staging_cap = 0;
+    free(data->image_staging);
+    data->image_staging = NULL;
+    data->image_staging_cap = 0;
 
     // Destroy linear-light render target
     if (data->linear_target) {
@@ -1389,9 +1485,8 @@ static inline bool placement_belongs_to(const CfrImagePlacement *pl,
 static void image_cache_clear(RendererSdl3Data *data)
 {
     for (int i = 0; i < data->image_cache_count; i++) {
-        if (data->image_cache[i].texture)
-            SDL_DestroyTexture(data->image_cache[i].texture);
-        data->image_cache[i].texture = NULL;
+        upload_texture_destroy(data, &data->image_cache[i].texture,
+                               &data->image_cache[i].gpu_texture);
     }
     data->image_cache_count = 0;
 }
@@ -1412,8 +1507,8 @@ static void image_cache_reconcile(RendererSdl3Data *data, const CfrImage *imgs, 
         if (live) {
             i++;
         } else {
-            if (data->image_cache[i].texture)
-                SDL_DestroyTexture(data->image_cache[i].texture);
+            upload_texture_destroy(data, &data->image_cache[i].texture,
+                                   &data->image_cache[i].gpu_texture);
             data->image_cache[i] = data->image_cache[--data->image_cache_count];
         }
     }
@@ -1445,9 +1540,36 @@ static bool image_entry_matches(const ImageCacheEntry *e, uint64_t handle,
 
 static void image_cache_remove(RendererSdl3Data *data, int i)
 {
-    if (data->image_cache[i].texture)
-        SDL_DestroyTexture(data->image_cache[i].texture);
+    upload_texture_destroy(data, &data->image_cache[i].texture,
+                           &data->image_cache[i].gpu_texture);
     data->image_cache[i] = data->image_cache[--data->image_cache_count];
+}
+
+static bool image_gpu_failed_for(RendererSdl3Data *data, const CfrImage *img,
+                                 int kx, int ky,
+                                 int sx, int sy, int sw, int sh)
+{
+    uint64_t handle = image_identity(img);
+    for (int i = 0; i < data->image_cache_count; i++) {
+        ImageCacheEntry *e = &data->image_cache[i];
+        if (image_entry_matches(e, handle, kx, ky, sx, sy, sw, sh))
+            return e->gpu_failed;
+    }
+    return false;
+}
+
+static void image_mark_gpu_failed(RendererSdl3Data *data, const CfrImage *img,
+                                  int kx, int ky,
+                                  int sx, int sy, int sw, int sh)
+{
+    uint64_t handle = image_identity(img);
+    for (int i = 0; i < data->image_cache_count; i++) {
+        ImageCacheEntry *e = &data->image_cache[i];
+        if (image_entry_matches(e, handle, kx, ky, sx, sy, sw, sh)) {
+            e->gpu_failed = true;
+            return;
+        }
+    }
 }
 
 // The cached texture for this image and geometry, or NULL when it must be
@@ -1463,7 +1585,9 @@ static SDL_Texture *image_cache_lookup(RendererSdl3Data *data, const CfrImage *i
         ImageCacheEntry *e = &data->image_cache[i];
         if (!image_entry_matches(e, handle, kx, ky, sx, sy, sw, sh))
             continue;
-        if (!e->texture || e->linear16 != data->linear_ok ||
+        if (!e->texture ||
+            e->upload != image_upload_format(data, kx > 1 || ky > 1,
+                                             e->gpu_failed) ||
             e->w != tw || e->h != th || e->version != img->version)
             return NULL;
         return e->texture;
@@ -1476,7 +1600,7 @@ static SDL_Texture *image_cache_lookup(RendererSdl3Data *data, const CfrImage *i
 static SDL_Texture *image_cache_store(RendererSdl3Data *data, const CfrImage *img,
                                       int kx, int ky,
                                       int sx, int sy, int sw, int sh,
-                                      int tw, int th,
+                                      int tw, int th, UploadFormat format,
                                       const uint8_t *pixels, int pitch)
 {
     uint64_t handle = image_identity(img);
@@ -1519,27 +1643,33 @@ static SDL_Texture *image_cache_store(RendererSdl3Data *data, const CfrImage *im
             image_cache_remove(data, victim);
         }
         slot = data->image_cache_count++;
-        memset(&data->image_cache[slot], 0, sizeof(data->image_cache[slot]));
+        ImageCacheEntry *ne = &data->image_cache[slot];
+        memset(ne, 0, sizeof(*ne));
+        ne->handle = handle;
+        ne->id = img->id;
+        ne->kx = kx;
+        ne->ky = ky;
+        ne->src_x = sx;
+        ne->src_y = sy;
+        ne->src_w = sw;
+        ne->src_h = sh;
     }
 
     ImageCacheEntry *e = &data->image_cache[slot];
-    // A fallback from the linear path changes the upload format, so a
-    // texture created before it cannot be updated in place.
-    if (e->texture && (e->w != tw || e->h != th ||
-                       e->linear16 != data->linear_ok)) {
-        SDL_DestroyTexture(e->texture);
-        e->texture = NULL;
+    // A change of upload format (linear fallback, GPU decode availability)
+    // cannot update a texture in place.
+    if (e->texture && (e->w != tw || e->h != th || e->upload != format)) {
+        upload_texture_destroy(data, &e->texture, &e->gpu_texture);
     }
     if (!e->texture) {
-        e->texture = upload_texture_create(
-            data, tw, th, data->linear_ok ? UPLOAD_LINEAR16 : UPLOAD_SRGB8);
+        e->texture = upload_texture_create(data, tw, th, format,
+                                           &e->gpu_texture);
         if (!e->texture)
             return NULL;
         SDL_SetTextureBlendMode(e->texture, SDL_BLENDMODE_BLEND);
     }
     if (!SDL_UpdateTexture(e->texture, NULL, pixels, pitch)) {
-        SDL_DestroyTexture(e->texture);
-        e->texture = NULL;
+        upload_texture_destroy(data, &e->texture, &e->gpu_texture);
         return NULL;
     }
 
@@ -1548,7 +1678,7 @@ static SDL_Texture *image_cache_store(RendererSdl3Data *data, const CfrImage *im
     e->version = img->version;
     e->w = tw;
     e->h = th;
-    e->linear16 = data->linear_ok;
+    e->upload = format;
     e->kx = kx;
     e->ky = ky;
     e->src_x = sx;
@@ -1626,14 +1756,16 @@ static SDL_Texture *image_get_texture(RendererSdl3Data *data, const CfrImage *im
         int rw = 0, rh = 0;
         const uint8_t *crop =
             img->rgba + ((size_t)sy * (size_t)bw + (size_t)sx) * 4;
+        UploadFormat format = image_upload_format(data, true, false);
         uint8_t *reduced = data->linear_ok
-                               ? rend_downscale_rgba64(crop, bw, sw, sh, kx, ky,
-                                                       &rw, &rh)
+                               ? rend_downscale_rgba16f(crop, bw, sw, sh, kx, ky,
+                                                        &rw, &rh)
                                : rend_downscale_rgba(crop, bw, sw, sh, kx, ky,
                                                      &rw, &rh);
         if (reduced) {
             tex = image_cache_store(data, img, kx, ky, sx, sy, sw, sh,
-                                    rw, rh, reduced, rw * (data->linear_ok ? 8 : 4));
+                                    rw, rh, format, reduced,
+                                    rw * (int)upload_bpp(format));
             free(reduced);
             if (tex) {
                 if (out_src)
@@ -1648,11 +1780,31 @@ static SDL_Texture *image_get_texture(RendererSdl3Data *data, const CfrImage *im
         tex = image_cache_lookup(data, img, kx, ky, sx, sy, sw, sh, tw, th);
     }
     if (!tex) {
-        uint8_t *linear = linearize_for_upload(data, img->rgba, bw, bh);
-        const uint8_t *pixels = linear ? linear : img->rgba;
+        UploadFormat format = image_upload_format(
+            data, false,
+            image_gpu_failed_for(data, img, kx, ky, sx, sy, sw, sh));
+        const uint8_t *pixels = img->rgba;
+        int pitch = bw * 4;
+        if (format == UPLOAD_LINEAR16F) {
+            pixels = image_linearize_rgba16f(data, img->rgba, bw, bh);
+            if (!pixels)
+                return NULL;
+            pitch = bw * 8;
+        }
         tex = image_cache_store(data, img, kx, ky, sx, sy, sw, sh, tw, th,
-                                pixels, bw * (linear ? 8 : 4));
-        free(linear);
+                                format, pixels, pitch);
+        if (!tex && format == UPLOAD_SRGB8_GPU) {
+            // The GPU texture could not be created for this image: remember
+            // it and upload the RGBA16F fallback for this image only.
+            vlog("GPU sRGB8 image texture failed (%s); using RGBA16F\n",
+                 SDL_GetError());
+            image_mark_gpu_failed(data, img, kx, ky, sx, sy, sw, sh);
+            pixels = image_linearize_rgba16f(data, img->rgba, bw, bh);
+            if (pixels)
+                tex = image_cache_store(data, img, kx, ky, sx, sy, sw, sh,
+                                        tw, th, UPLOAD_LINEAR16F, pixels,
+                                        bw * 8);
+        }
         if (!tex)
             return NULL;
     }
@@ -1775,8 +1927,8 @@ static void render_images(RendererSdl3Data *data, TerminalBackend *term,
 static void lottie_cache_clear(RendererSdl3Data *data)
 {
     for (int i = 0; i < data->lottie_cache_count; i++) {
-        if (data->lottie_cache[i].texture)
-            SDL_DestroyTexture(data->lottie_cache[i].texture);
+        upload_texture_destroy(data, &data->lottie_cache[i].texture,
+                               &data->lottie_cache[i].gpu_texture);
     }
     data->lottie_cache_count = 0;
 }
@@ -1795,8 +1947,8 @@ static void lottie_cache_reconcile(RendererSdl3Data *data,
         if (live) {
             i++;
         } else {
-            if (data->lottie_cache[i].texture)
-                SDL_DestroyTexture(data->lottie_cache[i].texture);
+            upload_texture_destroy(data, &data->lottie_cache[i].texture,
+                                   &data->lottie_cache[i].gpu_texture);
             data->lottie_cache[i] =
                 data->lottie_cache[--data->lottie_cache_count];
         }
@@ -1806,7 +1958,8 @@ static void lottie_cache_reconcile(RendererSdl3Data *data,
 // Convert the raster's straight-alpha sRGB pixels to the active compositing
 // space. The staging allocation is reused; unchanged frames never reach here.
 // Only UPLOAD_LINEAR16F needs the conversion: the 8-bit modes hand the raster
-// straight to SDL, and the decode shader reads the sRGB levels at draw time.
+// straight to SDL, and the GPU sRGB texture or the decode shader converts the
+// texels at draw time.
 static const uint8_t *lottie_upload_pixels(RendererSdl3Data *data,
                                            const uint8_t *rgba, int w, int h,
                                            UploadFormat format)
@@ -1826,13 +1979,17 @@ static const uint8_t *lottie_upload_pixels(RendererSdl3Data *data,
 }
 
 // The upload format for Lottie frames in the current compositing space. The
-// 8-bit decode shader replaces the CPU linearize whenever it could be created;
-// the RGBA16F staging upload stays as the fallback (no SPIR-V on this backend,
-// or a linear renderer output where SDL decodes the texels itself).
-static UploadFormat lottie_upload_mode(const RendererSdl3Data *data)
+// GPU sRGB texture decodes texels in the sampler when the format is available
+// for this entry; next is the 8-bit decode shader where SPIR-V exists; the
+// RGBA16F staging upload stays as the fallback (no SPIR-V, or a linear
+// renderer output where SDL decodes the texels itself).
+static UploadFormat lottie_upload_mode(const RendererSdl3Data *data,
+                                       bool gpu_failed)
 {
     if (!data->linear_ok)
         return UPLOAD_SRGB8;
+    if (data->gpu_srgb_decode && !gpu_failed)
+        return UPLOAD_SRGB8_GPU;
     return data->lottie_decode ? UPLOAD_SRGB8_DECODE : UPLOAD_LINEAR16F;
 }
 
@@ -1868,18 +2025,19 @@ static SDL_Texture *lottie_texture_for(RendererSdl3Data *data,
 {
     if (entry->texture && (entry->w != w || entry->h != h ||
                            entry->upload != format)) {
-        SDL_DestroyTexture(entry->texture);
-        entry->texture = NULL;
+        upload_texture_destroy(data, &entry->texture, &entry->gpu_texture);
+        entry->ready = false;
     }
     if (!entry->texture) {
-        entry->texture = upload_texture_create(data, w, h, format);
+        entry->texture = upload_texture_create(data, w, h, format,
+                                               &entry->gpu_texture);
         if (!entry->texture)
             return NULL;
         SDL_SetTextureBlendMode(entry->texture, SDL_BLENDMODE_BLEND);
         /* The raster is drawn at its own device-pixel size (see
          * render_lottie_layer), so a sampler filter could only blend
-         * sRGB-encoded texels before the decode table sees them. */
-        if (format == UPLOAD_SRGB8_DECODE)
+         * sRGB-encoded texels before the decode sees them. */
+        if (format == UPLOAD_SRGB8_DECODE || format == UPLOAD_SRGB8_GPU)
             SDL_SetTextureScaleMode(entry->texture, SDL_SCALEMODE_NEAREST);
         entry->ready = false;
     }
@@ -1901,11 +2059,19 @@ static void lottie_sink_begin(void *user, LottieRasterTarget *target)
     LottieCacheEntry *entry = lottie_cache_entry(data, target->handle);
     if (!entry)
         return;
-    UploadFormat format = lottie_upload_mode(data);
-    if (!lottie_texture_for(data, entry, target->w, target->h, format))
-        return;
+    UploadFormat format = lottie_upload_mode(data, entry->gpu_failed);
+    if (!lottie_texture_for(data, entry, target->w, target->h, format)) {
+        if (format != UPLOAD_SRGB8_GPU)
+            return;
+        vlog("GPU sRGB8 Lottie texture failed (%s); falling back\n",
+             SDL_GetError());
+        entry->gpu_failed = true;
+        format = lottie_upload_mode(data, entry->gpu_failed);
+        if (!lottie_texture_for(data, entry, target->w, target->h, format))
+            return;
+    }
 
-    if (format == UPLOAD_SRGB8_DECODE) {
+    if (format == UPLOAD_SRGB8_DECODE || format == UPLOAD_SRGB8_GPU) {
         size_t bytes = (size_t)target->w * (size_t)target->h * 4u;
         target->pixels = rend_gpu_upload_begin(&data->upload, bytes);
     }
@@ -1932,8 +2098,7 @@ static void lottie_sink_end(void *user, const LottieRasterTarget *target,
                                     target->w, target->h, defer)) {
             /* Never sample a texture whose pixels are undefined: rebuild it
              * on the next tick. */
-            SDL_DestroyTexture(entry->texture);
-            entry->texture = NULL;
+            upload_texture_destroy(data, &entry->texture, &entry->gpu_texture);
             entry->ready = false;
             return;
         }
@@ -1975,13 +2140,16 @@ static void lottie_prepare(RendererSdl3Data *data, TerminalBackend *term)
 // sink, so this is a cache lookup that also rejects a frame the upload path
 // could not take.
 static SDL_Texture *lottie_get_texture(RendererSdl3Data *data,
-                                       const LottieFrame *frame)
+                                       const LottieFrame *frame,
+                                       UploadFormat *out_upload)
 {
     LottieCacheEntry *entry = lottie_cache_find(data, frame->handle);
     if (!entry || !entry->texture || !entry->ready ||
         entry->raster_rev != frame->raster_rev ||
         entry->w != frame->w || entry->h != frame->h)
         return NULL;
+    if (out_upload)
+        *out_upload = entry->upload;
     return entry->texture;
 }
 
@@ -1997,23 +2165,30 @@ static void render_lottie_layer(RendererSdl3Data *data, TerminalBackend *term,
     const CfrImagePlacement *placements =
         terminal_get_image_placements(term, &placement_count);
 
-    /* 8-bit uploads are decoded by the shader; 16-bit linear ones are already
-     * in the target's space. Bound once for the whole layer: the state is
-     * captured per draw command, so other draws are unaffected. */
-    RendDecodeShader *decode = lottie_upload_mode(data) == UPLOAD_SRGB8_DECODE
-                                   ? data->lottie_decode
-                                   : NULL;
-    if (decode)
-        rend_decode_shader_bind(decode);
+    /* Shader-decoded textures need the decode shader bound; GPU sRGB and
+     * RGBA16F textures must not see it. The format is per cached texture, so
+     * a mixed cache after one failed GPU upload decodes each one once. */
+    RendDecodeShader *shader = data->lottie_decode;
+    bool shader_bound = false;
 
     for (int i = 0; i < count; i++) {
         const CfrLottie *anim = &anims[i];
         LottieFrame frame;
         if (!lottie_raster_get(data->lottie_raster, anim->handle, &frame))
             continue;
-        SDL_Texture *tex = lottie_get_texture(data, &frame);
+        UploadFormat upload = UPLOAD_SRGB8;
+        SDL_Texture *tex = lottie_get_texture(data, &frame, &upload);
         if (!tex)
             continue;
+
+        bool want_decode = upload == UPLOAD_SRGB8_DECODE && shader;
+        if (want_decode != shader_bound) {
+            if (want_decode)
+                rend_decode_shader_bind(shader);
+            else
+                rend_decode_shader_unbind(shader);
+            shader_bound = want_decode;
+        }
 
         for (int j = 0; j < placement_count; j++) {
             const CfrImagePlacement *pl = &placements[j];
@@ -2052,8 +2227,8 @@ static void render_lottie_layer(RendererSdl3Data *data, TerminalBackend *term,
         }
     }
 
-    if (decode)
-        rend_decode_shader_unbind(decode);
+    if (shader_bound)
+        rend_decode_shader_unbind(shader);
 }
 
 // ---------------------------------------------------------------------------
@@ -2077,15 +2252,18 @@ static bool populate_atlas(RendererSdl3Data *data, TerminalBackend *term,
 // and solid/colormod colors round-trip exactly.
 //
 // CAVEAT: SDL does NOT decode *sampled texture texels* on this path -- only
-// draw colors. The glyph atlas is white-coverage for text (gamma-invariant) so
-// text is unaffected, but color emoji carry real RGB in the texel and would be
+// draw colors -- unless the texture wraps a GPU texture in an sRGB format.
+// The glyph atlas is white-coverage for text (gamma-invariant) so text is
+// unaffected, but color emoji carry real RGB in the texel and would be
 // double-encoded (washed out) by the blit-out. We compensate by sRGB->linear
 // decoding color-glyph texels when they enter the atlas (rend_sdl3_atlas.c,
 // gated on RendSdl3Atlas.linearize_color), so they round-trip exactly too.
-// Images pre-linearise on the CPU into a 16-bit upload; Lottie frames upload
-// 8-bit sRGB and are decoded by the draw shader (src/shaders/srgb8_decode.frag.glsl),
-// whose table carries the values a 16-bit linear upload of the same raster
-// would have.
+// Images upload 8-bit sRGB texels in an R8G8B8A8_UNORM_SRGB GPU texture so the
+// sampler decodes each texel before filtering and blending; reduced copies
+// (averaged in linear light) and the fallback use RGBA16F. Lottie frames use
+// the same GPU texture when available, else the draw shader
+// (src/shaders/srgb8_decode.frag.glsl) whose table carries the values a 16-bit
+// linear upload of the same raster would have, else RGBA16F.
 
 // Grow-only RGBA64F / SRGB_LINEAR render target, shared by the scene target
 // and the cached grid layer. Reuses *tex when it already covers w×h; otherwise

@@ -281,24 +281,6 @@ GlyphBitmap *rend_downscale_bitmap(GlyphBitmap *src, int max_w, int max_h)
 // Image downscaling and linear upload — GPU-agnostic
 // =============================================================================
 
-void rend_linearize_rgba64(const uint8_t *src, uint8_t *dst, int w, int h)
-{
-    if (!src || !dst || w <= 0 || h <= 0)
-        return;
-    if (!s_atlas_srgb_lut_ready)
-        build_srgb_lut();
-
-    size_t n = (size_t)w * h;
-    for (size_t i = 0; i < n; i++) {
-        const uint8_t *p = src + i * 4;
-        uint16_t *q = (uint16_t *)dst + i * 4;
-        q[0] = s_atlas_srgb_to_linear_u16[p[0]];
-        q[1] = s_atlas_srgb_to_linear_u16[p[1]];
-        q[2] = s_atlas_srgb_to_linear_u16[p[2]];
-        q[3] = (uint16_t)((unsigned)p[3] * 257u);
-    }
-}
-
 void rend_linearize_rgba16f(const uint8_t *src, uint8_t *dst, int w, int h)
 {
     if (!src || !dst || w <= 0 || h <= 0)
@@ -335,9 +317,9 @@ void rend_linear_upload_lut(float rgb[256], float alpha[256])
 // the renderers use this to take the bulk of a large shrink on the CPU and
 // leave the sampler a residual below 2x. See the header for the contract.
 // `linear` selects the output space: false averages the sRGB bytes into
-// RGBA8; true decodes through the 16-bit sRGB->linear table and writes
-// RGBA64 with 16-bit linear channels, the precision the SRGB_LINEAR target
-// needs (an 8-bit linear result bands the darks).
+// RGBA8; true decodes through the 16-bit sRGB->linear table, averages in that
+// space and converts the final values to RGBA16F half floats (the precision
+// the SRGB_LINEAR target needs; an 8-bit linear result bands the darks).
 static uint8_t *downscale_rgba_core(const uint8_t *src, int stride_px,
                                     int sw, int sh, int kx, int ky, bool linear,
                                     int *out_w, int *out_h)
@@ -413,10 +395,10 @@ static uint8_t *downscale_rgba_core(const uint8_t *src, int stride_px,
             unsigned va = (unsigned)((a + n / 2) / n);
             if (linear) {
                 uint16_t *w = (uint16_t *)q;
-                w[0] = (uint16_t)vr;
-                w[1] = (uint16_t)vg;
-                w[2] = (uint16_t)vb;
-                w[3] = (uint16_t)va;
+                w[0] = float_to_half((float)vr / 65535.0f);
+                w[1] = float_to_half((float)vg / 65535.0f);
+                w[2] = float_to_half((float)vb / 65535.0f);
+                w[3] = float_to_half((float)va / 65535.0f);
             } else {
                 q[0] = (uint8_t)vr;
                 q[1] = (uint8_t)vg;
@@ -441,9 +423,9 @@ uint8_t *rend_downscale_rgba(const uint8_t *src, int stride_px,
                                out_w, out_h);
 }
 
-uint8_t *rend_downscale_rgba64(const uint8_t *src, int stride_px,
-                               int sw, int sh, int kx, int ky,
-                               int *out_w, int *out_h)
+uint8_t *rend_downscale_rgba16f(const uint8_t *src, int stride_px,
+                                int sw, int sh, int kx, int ky,
+                                int *out_w, int *out_h)
 {
     return downscale_rgba_core(src, stride_px, sw, sh, kx, ky, true,
                                out_w, out_h);
