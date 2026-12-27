@@ -181,6 +181,18 @@ typedef struct RendererSdl3Data
     uint8_t *image_staging;
     size_t image_staging_cap;
 
+    /* Cell backgrounds: one texel per cell in a grow-only texture, filled
+     * from a reusable RGBA8 buffer for the rows being drawn. bg_upload is the
+     * texture format; bg_tex_w/bg_tex_h are the allocated texture size. */
+    SDL_Texture *bg_texture;
+    SDL_GPUTexture *bg_gpu_texture;
+    UploadFormat bg_upload;
+    int bg_tex_w, bg_tex_h;
+    bool bg_gpu_failed;
+    bool bg_float_failed;
+    uint8_t *bg_pixels;
+    size_t bg_pixels_cap;
+
     /* Persistent host staging for texture uploads (see rend_sdl3_upload.h). */
     RendGpuUpload upload;
     /* Lottie frames park their GPU copy until the frame is presented. False

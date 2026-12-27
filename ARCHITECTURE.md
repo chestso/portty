@@ -427,7 +427,10 @@ base colour, draws the cells (glyphs, underline spans, cursor, selection) — or
 blits the cached grid layer when the window path supplies one — draws Lottie
 layers and sixel/iTerm2/kitty images (kitty `z < 0` behind the text, everything
 else on top), composites the panel chrome, and blits the result out with a
-single sRGB encode.
+single sRGB encode. Cell backgrounds are drawn first from one grow-only texture
+with one texel per cell (nearest-scaled), filled into a reusable buffer and
+uploaded immediately before the draw; default-background cells stay transparent
+so images behind the text show through.
 
 **Cached grid layer.** The text grid (cell backgrounds, glyphs, underline and
 strikethrough spans, cursor, selection) is independent of the animated image

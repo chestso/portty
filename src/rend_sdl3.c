@@ -484,6 +484,15 @@ bool rend_sdl3_init(RendererSdl3Data *data, SDL_Window *window_handle,
     data->lottie_staging_cap = 0;
     data->image_staging = NULL;
     data->image_staging_cap = 0;
+    data->bg_texture = NULL;
+    data->bg_gpu_texture = NULL;
+    data->bg_upload = UPLOAD_SRGB8;
+    data->bg_tex_w = 0;
+    data->bg_tex_h = 0;
+    data->bg_gpu_failed = false;
+    data->bg_float_failed = false;
+    data->bg_pixels = NULL;
+    data->bg_pixels_cap = 0;
     data->linear_target = NULL;
     data->linear_w = 0;
     data->linear_h = 0;
@@ -604,6 +613,11 @@ void rend_sdl3_destroy(RendererSdl3Data *data)
     free(data->image_staging);
     data->image_staging = NULL;
     data->image_staging_cap = 0;
+
+    upload_texture_destroy(data, &data->bg_texture, &data->bg_gpu_texture);
+    free(data->bg_pixels);
+    data->bg_pixels = NULL;
+    data->bg_pixels_cap = 0;
 
     // Destroy linear-light render target
     if (data->linear_target) {
@@ -870,26 +884,139 @@ static void blit_glyph(SDL_Renderer *renderer, RendSdl3Atlas *atlas,
 // Look up or query fontconfig for a fallback font covering the given codepoint.
 // Returns the cached font_path (may be NULL if no font was found).
 
-// Draw cell background only. Cell must be pre-fetched by the caller.
-// row:     display row (for draw position).
-// vis_col: visual column for draw position (may exceed vt_col on rows
-//          with VS16-widened emoji).
-// pres_w:  presentation width from the iterator (for bg rect width).
-static void render_cell_bg(RendererSdl3Data *data, int row, int vis_col,
-                           int pres_w, const TerminalCell *cell)
+// The pixel format for the background texture: like a native image, GPU sRGB
+// decode when the linear path supports it, RGBA16F otherwise, and 8-bit sRGB
+// when linear blending is off. A format that already failed to create falls
+// back to the next one.
+static UploadFormat bg_upload_format(const RendererSdl3Data *data)
 {
-    if (cell->bg.is_default)
+    UploadFormat format = image_upload_format(data, false, data->bg_gpu_failed);
+    if (format == UPLOAD_LINEAR16F && data->bg_float_failed)
+        format = UPLOAD_SRGB8;
+    return format;
+}
+
+// Ensure the background texture covers cols x rows cells. It grows only and
+// is recreated when the compositing format changes.
+static bool bg_texture_ensure(RendererSdl3Data *data, int cols, int rows)
+{
+    UploadFormat format = bg_upload_format(data);
+    if (data->bg_texture && data->bg_upload == format &&
+        data->bg_tex_w >= cols && data->bg_tex_h >= rows)
+        return true;
+
+    int new_w = data->bg_tex_w > cols ? data->bg_tex_w : cols;
+    int new_h = data->bg_tex_h > rows ? data->bg_tex_h : rows;
+    upload_texture_destroy(data, &data->bg_texture, &data->bg_gpu_texture);
+    data->bg_tex_w = 0;
+    data->bg_tex_h = 0;
+
+    SDL_Texture *texture = upload_texture_create(data, new_w, new_h, format,
+                                                 &data->bg_gpu_texture);
+    if (!texture && format == UPLOAD_SRGB8_GPU) {
+        vlog("Background texture: GPU sRGB8 failed (%s); using RGBA16F\n",
+             SDL_GetError());
+        data->bg_gpu_failed = true;
+        format = bg_upload_format(data);
+        texture = upload_texture_create(data, new_w, new_h, format,
+                                        &data->bg_gpu_texture);
+    }
+    if (!texture && format == UPLOAD_LINEAR16F) {
+        vlog("Background texture: RGBA16F failed (%s); using 8-bit sRGB\n",
+             SDL_GetError());
+        data->bg_float_failed = true;
+        format = UPLOAD_SRGB8;
+        texture = upload_texture_create(data, new_w, new_h, format,
+                                        &data->bg_gpu_texture);
+    }
+    if (!texture) {
+        vlog("Background texture: 8-bit sRGB failed (%s)\n", SDL_GetError());
+        return false;
+    }
+    SDL_SetTextureScaleMode(texture, SDL_SCALEMODE_NEAREST);
+    SDL_SetTextureBlendMode(texture, SDL_BLENDMODE_BLEND);
+    data->bg_texture = texture;
+    data->bg_upload = format;
+    data->bg_tex_w = new_w;
+    data->bg_tex_h = new_h;
+    return true;
+}
+
+// Draw the cell backgrounds of rows [row_begin, row_end) as one texture, one
+// texel per cell. The buffer is filled and uploaded immediately before the
+// draw so each grid (main terminal, panel content, pager) shows its own
+// colors. Default-background cells stay transparent, so images behind the
+// text show through.
+static void render_backgrounds(RendererSdl3Data *data, TerminalBackend *term,
+                               int display_rows, int display_cols,
+                               int scroll_offset, int row_begin, int row_end)
+{
+    int cols = display_cols;
+    int rows = row_end - row_begin;
+    if (cols <= 0 || rows <= 0)
         return;
-    if (pres_w <= 0)
-        pres_w = 1;
-    SDL_FRect bg_rect = {
-        (float)(vis_col * data->cell_width),
-        (float)(row * data->cell_height),
-        (float)(pres_w * data->cell_width),
-        (float)data->cell_height
+    if (!bg_texture_ensure(data, cols, display_rows))
+        return;
+
+    size_t buffer_bytes = (size_t)cols * (size_t)rows * 4u;
+    if (data->bg_pixels_cap < buffer_bytes) {
+        uint8_t *grown = realloc(data->bg_pixels, buffer_bytes);
+        if (!grown) {
+            vlog("Background buffer: allocation failed\n");
+            return;
+        }
+        data->bg_pixels = grown;
+        data->bg_pixels_cap = buffer_bytes;
+    }
+
+    uint8_t *pixels = data->bg_pixels;
+    memset(pixels, 0, buffer_bytes);
+    for (int row = row_begin; row < row_end; row++) {
+        int unified_row = row - scroll_offset;
+        TerminalRowIter it;
+        terminal_row_iter_init(&it, term, unified_row, display_cols);
+        uint8_t *line = pixels + (size_t)(row - row_begin) * (size_t)cols * 4u;
+        while (terminal_row_iter_next(&it)) {
+            if (it.cell.bg.is_default)
+                continue;
+            int width = it.pres_w > 0 ? it.pres_w : 1;
+            int first = it.vis_col < 0 ? 0 : it.vis_col;
+            int last = it.vis_col + width;
+            if (last > cols)
+                last = cols; // a wide cell stops at the last column
+            for (int col = first; col < last; col++) {
+                uint8_t *p = line + (size_t)col * 4u;
+                p[0] = it.cell.bg.r;
+                p[1] = it.cell.bg.g;
+                p[2] = it.cell.bg.b;
+                p[3] = 255;
+            }
+        }
+    }
+
+    const uint8_t *upload = pixels;
+    int pitch = cols * 4;
+    if (data->bg_upload == UPLOAD_LINEAR16F) {
+        upload = image_linearize_rgba16f(data, pixels, cols, rows);
+        if (!upload)
+            return;
+        pitch = cols * 8;
+    }
+
+    SDL_Rect update = { 0, row_begin, cols, rows };
+    SDL_FRect src = { 0.0f, (float)row_begin, (float)cols, (float)rows };
+    SDL_FRect dst = {
+        0.0f,
+        (float)(row_begin * data->cell_height),
+        (float)(cols * data->cell_width),
+        (float)(rows * data->cell_height)
     };
-    SDL_SetRenderDrawColor(data->renderer, cell->bg.r, cell->bg.g, cell->bg.b, 255);
-    SDL_RenderFillRect(data->renderer, &bg_rect);
+    SDL_FlushRenderer(data->renderer);
+    if (!SDL_UpdateTexture(data->bg_texture, &update, upload, pitch)) {
+        vlog("Background texture upload failed: %s\n", SDL_GetError());
+        return;
+    }
+    SDL_RenderTexture(data->renderer, data->bg_texture, &src, &dst);
 }
 
 // Draw the selection highlight overlay for a single cell if it is inside
@@ -1310,14 +1437,8 @@ static void render_visible_cells(RendererSdl3Data *data, TerminalBackend *term,
     // Glyph ink overhangs into the row below, so a background drawn after a
     // glyph would cover ink from the row above.
     if (!populate_only) {
-        for (int row = row_begin; row < row_end; row++) {
-            int unified_row = row - scroll_offset;
-            TerminalRowIter it;
-            terminal_row_iter_init(&it, term, unified_row, display_cols);
-            while (terminal_row_iter_next(&it)) {
-                render_cell_bg(data, row, it.vis_col, it.pres_w, &it.cell);
-            }
-        }
+        render_backgrounds(data, term, display_rows, display_cols,
+                           scroll_offset, row_begin, row_end);
         // Draw the cursor under the glyphs. The shape comes from the
         // engine's DECSCUSR state; the fill color from the OSC 12 state,
         // falling back to the configured cursor color.
