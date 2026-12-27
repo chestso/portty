@@ -224,8 +224,9 @@ dnl 0.26.1 replaces aborted UTF-8 prefixes with U+FFFD at the point they abort;
 dnl 0.26.2 computes script wait deadlines in 64-bit nanoseconds, not double
 dnl seconds, and shares the ConPTY 1.25.261218001 pin;
 dnl 0.26.3 advertises direct 24-bit color in terminfo (RGB, colors#0x1000000,
-dnl CO#0x100, custom setaf/setab) and drops the coffer-vty-256color alias.
-PKG_CHECK_MODULES([COFFER], [coffer >= 0.26.3])
+dnl CO#0x100, custom setaf/setab) and drops the coffer-vty-256color alias;
+dnl 0.26.4 reduces image-upload and parser-string overhead.
+PKG_CHECK_MODULES([COFFER], [coffer >= 0.26.4])
 
 dnl Lottie vector rasterization belongs to the host. coffer supplies the
 dnl JSON, frame and placement; portty rasterizes it with ThorVG's CPU canvas.
