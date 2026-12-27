@@ -186,18 +186,16 @@ The default 16-color ANSI palette is [Dracula](https://draculatheme.com) (per th
 
 ## Terminfo
 
-portty ships a single terminfo entry under three aliases — `portty-vty-256color`, `portty-256color`, and `portty`. The default `TERM` is `portty-vty-256color`; the alternate names exist for users who prefer to set them.
+portty ships a single terminfo entry under two aliases — `portty-256color` and `portty`. The default `TERM` is `portty-256color`; the shorter alias exists for users who prefer to set it.
 
-The capability definitions live in coffer (`data/coffer.ti`, installed as `coffer-vty-256color`). portty's `data/portty.ti` is a two-line shim that `use=`s `coffer-vty-256color` and only contributes the portty aliases. coffer is the VT engine that emits and parses these sequences, so capabilities are defined once there and inherited by portty — no duplicate entry to drift out of sync. coffer installs its terminfo into the same `$(datadir)/terminfo` under the shared install prefix, and coffer must be installed before portty builds at all (it is portty's pkg-config dependency), so `tic` resolves the `use=` at install time.
+The capability definitions live in coffer (`data/coffer.ti`, installed as `coffer-256color`). portty's `data/portty.ti` is a two-line shim that `use=`s `coffer-256color` and only contributes the portty aliases. coffer is the VT engine that emits and parses these sequences, so capabilities are defined once there and inherited by portty — no duplicate entry to drift out of sync. coffer installs its terminfo into the same `$(datadir)/terminfo` under the shared install prefix, and coffer must be installed before portty builds at all (it is portty's pkg-config dependency), so `tic` resolves the `use=` at install time.
 
-`setaf`/`setab` are inherited unchanged from `xterm-256color` (via `coffer.ti`'s own `use=xterm-256color`), so the entry's capability strings stay within the restricted operator subset that Haskell `vty-unix`'s terminfo parser accepts. Truecolor is signalled via the `Tc` flag (which emacs, tmux, vte, alacritty, kitty, ghostty, and most modern TUIs honor) and via `COLORTERM=truecolor` for apps that read the env var directly. Extension caps added on top of `xterm-256color`: `Tc` (truecolor), `hs`/`tsl`/`fsl`/`dsl` (status line / window title), `Smulx` (extended underline styles), `Setulc` (underline color), `Sync` (synchronized output, DEC mode 2026).
-
-The `RGB` flag is deliberately **not** advertised: its ncurses contract is "feed packed 24-bit ints to `setaf` and it'll DTRT," which would require a custom `setaf` outside the vty-unix parser subset. Truecolor consumers are expected to use `Tc` or `COLORTERM`.
+The entry inherits `xterm-256color` and adds direct 24-bit color alongside the 256-color indexed palette: `colors#0x1000000`, `CO#0x100` (the 256 indexed colors overlaying direct RGB), the `RGB` flag, and custom `setaf`/`setab` strings. `setaf`/`setab` emit the short SGR forms for the 8 ANSI colors and 8 bright colors, `38;5;N`/`48;5;N` for indexes 16–255, and direct-color `38:2::R:G:B`/`48:2::R:G:B` for packed 24-bit values of 256 or more. `Tc` and `COLORTERM=truecolor` (set by portty) also advertise truecolor to apps that check them. Extension caps added on top of `xterm-256color`: `Tc` (truecolor), `RGB` (direct-color `setaf`/`setab`), `CO` (indexed colors overlaying direct RGB), `hs`/`tsl`/`fsl`/`dsl` (status line / window title), `Smulx` (extended underline styles), `Setulc` (underline color), `Sync` (synchronized output, DEC mode 2026).
 
 On Linux and macOS, the entry is compiled and installed automatically by `make install` via `tic` (the Windows install does the same, warning instead of failing when ncurses is missing), so there is no separate install step. The child shell's `TERMINFO_DIRS` includes `$(datadir)/terminfo` (for the default prefix, `~/.local/share/terminfo`) and `~/.terminfo`, so user-installed entries are found without system-wide installation.
 
 If you SSH to a remote host that lacks the entry, the remote shell will fall back to a generic terminal type. You can copy the compiled entry to the remote host:
 
 ```bash
-infocmp portty-vty-256color | ssh remote-host 'tic -x -'
+infocmp portty-256color | ssh remote-host 'tic -x -'
 ```

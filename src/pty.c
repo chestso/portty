@@ -267,16 +267,16 @@ PtyContext *pty_create(int rows, int cols, int grid_w_px, int grid_h_px,
         }
 
         // Set TERM environment variable.
-        // The portty entry is a single terminfo definition with
-        // three aliases (portty-vty-256color, portty-256color,
-        // portty). It inherits xterm-256color and adds the Tc flag
-        // plus extension caps (Smulx, Setulc, Ss/Se, Ms, BE/BD, PS/PE).
-        // Tc carries the truecolor signal: apps that respect it emit
-        // \e[38;2;R;G;Bm directly. We default to the vty-named alias so
-        // Haskell vty-unix TUIs (brick, matterhorn) see clean
-        // xterm-256color inheritance. COLORTERM=truecolor below covers
-        // apps that ignore terminfo and check the env var.
-        setenv("TERM", "portty-vty-256color", 1);
+        // The portty entry is a single terminfo definition with two
+        // aliases (portty-256color, portty). It inherits xterm-256color
+        // and advertises direct 24-bit color: colors#0x1000000, CO#0x100,
+        // the RGB flag, and setaf/setab covering the ANSI, bright,
+        // 256-color, and packed-RGB ranges. It also carries Tc (apps
+        // that respect it emit \e[38;2;R;G;Bm directly) and the
+        // extension caps (Smulx, Setulc, Sync, hs/tsl/fsl/dsl).
+        // COLORTERM=truecolor below covers apps that ignore terminfo
+        // and check the env var.
+        setenv("TERM", "portty-256color", 1);
 
         // Declare the cell-width contract to child processes (see
         // common.h). TERM already names the terminal, but a capability

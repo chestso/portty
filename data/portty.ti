@@ -1,2 +1,2 @@
-portty-vty-256color|portty-256color|portty|Portty Terminal Emulator,
-    use=coffer-vty-256color,
+portty-256color|portty|Portty Terminal Emulator,
+    use=coffer-256color,

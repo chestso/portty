@@ -1561,7 +1561,7 @@ void portty_app_show_diagnostics(PorttyApp *app)
         .bg_rgb = bg_rgb,
         .cursor_text_set = c ? c->cursor_text_color.set : false,
         .cursor_text_rgb = c ? c->cursor_text_color.rgb : 0,
-        .term_env = "portty-vty-256color",
+        .term_env = "portty-256color",
         .colorterm_env = "truecolor",
         .lang_env = getenv("LANG"),
         .title = terminal_get_title(app->term),

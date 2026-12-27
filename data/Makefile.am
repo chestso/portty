@@ -44,7 +44,6 @@ install-data-local:
 
 uninstall-local:
 	rm -f $(DESTDIR)$(datadir)/terminfo/p/portty-256color
-	rm -f $(DESTDIR)$(datadir)/terminfo/p/portty-vty-256color
 	rm -f $(DESTDIR)$(datadir)/terminfo/p/portty
 endif
 
@@ -61,7 +60,6 @@ install-data-local:
 
 uninstall-local:
 	rm -f $(DESTDIR)$(datadir)/terminfo/p/portty-256color
-	rm -f $(DESTDIR)$(datadir)/terminfo/p/portty-vty-256color
 	rm -f $(DESTDIR)$(datadir)/terminfo/p/portty
 	@powershell -NoProfile -ExecutionPolicy Bypass \
 	    -File "$(top_srcdir)/scripts/uninstall-shortcut.ps1" \

@@ -211,7 +211,7 @@ int cursor_move_visual(BiDiContext *ctx, int current_pos, int direction) {
 
 ## 2. Unimplemented Terminfo Capabilities
 
-These capabilities reach portty through `coffer-vty-256color` (which is
+These capabilities reach portty through `coffer-256color` (which is
 `use=xterm-256color`), but they have no implementation anywhere in the
 pipeline: the cell fields exist, nothing sets them, and nothing reads them.
 

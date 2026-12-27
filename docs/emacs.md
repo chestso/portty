@@ -4,10 +4,10 @@ portty ships `data/portty.el`, installed by `make install` to `$(datadir)/emacs/
 
 ## Automatic loading
 
-Emacs loads terminal-specific initialization files at startup via `tty-run-terminal-initialization`. It searches for `term/<TERM>.el` in `load-path`, stripping hyphenated suffixes until it finds a match. With `TERM=portty-vty-256color`:
+Emacs loads terminal-specific initialization files at startup via `tty-run-terminal-initialization`. It searches for `term/<TERM>.el` in `load-path`, stripping hyphenated suffixes until it finds a match. With `TERM=portty-256color`:
 
-1. Looks for `term/portty-vty-256color.el` — not found
-2. Strips `-vty-256color`, looks for `term/portty.el` — **found**
+1. Looks for `term/portty-256color.el` — not found
+2. Strips `-256color`, looks for `term/portty.el` — **found**
 
 So `portty.el` loads automatically. No user configuration or `init.el` changes are needed. When loaded, it:
 

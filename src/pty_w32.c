@@ -384,7 +384,7 @@ PtyContext *pty_create(int rows, int cols, int grid_w_px, int grid_h_px,
     /* Prepend terminal-specific overrides (first occurrence wins) */
     {
         static const WCHAR *overrides[] = {
-            L"TERM=portty-vty-256color",
+            L"TERM=portty-256color",
             L"COLORTERM=truecolor",
             L"TERM_PROGRAM=ghostty",
             /* Cell-width contract (see common.h). PORTTY is identity,

@@ -44,7 +44,7 @@ static DiagSources sample(void)
         .text_contrast = 30.0f,
         .word_chars = "A-Za-z0-9_",
         .platform_name = "sdl3",
-        .term_env = "portty-vty-256color",
+        .term_env = "portty-256color",
         .colorterm_env = "truecolor",
         .lang_env = "en_US.UTF-8",
         .title = "bash",
@@ -104,7 +104,7 @@ static void test_contains_values(void)
     ASSERT_TRUE(strstr(r, "Cascadia Code-14") != NULL);
     ASSERT_TRUE(strstr(r, "/usr/share/fonts/test.ttf") != NULL);
     ASSERT_TRUE(strstr(r, "128 cols x 32 rows") != NULL);
-    ASSERT_TRUE(strstr(r, "portty-vty-256color") != NULL);
+    ASSERT_TRUE(strstr(r, "portty-256color") != NULL);
     // The pixel extent the PTY child reads from TIOCGWINSZ: cols*cell in
     // device pixels, which drops the window remainder (720 px height with
     // 22 px rows leaves 16 px over). The value follows the key's reset
