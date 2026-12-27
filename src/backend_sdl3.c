@@ -1467,6 +1467,14 @@ static bool sdl3_init(PorttyBackend *self, PorttyApp *app,
              SDL_VERSIONNUM_MICRO(sdl_version));
     }
 
+#ifdef NDEBUG
+    /* Release builds skip SDL's per-call object validity checks, which look
+     * every renderer, texture and window up in a hash table. Debug and
+     * sanitizer builds keep them because they catch use of destroyed
+     * objects. Normal hint priority lets SDL_INVALID_PARAM_CHECKS override. */
+    SDL_SetHint(SDL_HINT_INVALID_PARAM_CHECKS, "1");
+#endif
+
     SDL_ClearError();
 
     if (!SDL_Init(SDL_INIT_VIDEO)) {
