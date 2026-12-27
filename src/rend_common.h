@@ -107,6 +107,16 @@ int rend_live_row_to_display_row(int scroll_offset, int live_row);
 void rend_grid_damage_rows(int top, int bottom, int display_rows,
                            int *row_begin, int *row_end);
 
+// Widen a half-open damaged row range [first, end) into the two ranges a
+// partial cached-grid rebuild uses: the rows to clear and the rows to draw.
+// Clearing takes one row of margin on each side and drawing two, so glyph ink
+// overhanging into a cleared row is redrawn while the outer rows contribute
+// only their overhang through the clip. Both ranges are clamped to
+// [0, display_rows); an empty damaged range yields two empty ranges.
+void rend_grid_redraw_ranges(int first, int end, int display_rows,
+                             int *clear_begin, int *clear_end,
+                             int *draw_begin, int *draw_end);
+
 // Clamp a pixel coordinate into the viewport. Helper for selection drag.
 void rend_clamp_pixel_to_viewport(int *px, int *py, int viewport_w, int viewport_h);
 

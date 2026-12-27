@@ -142,7 +142,8 @@ typedef struct RendererSdl3Data
     /* Cached text-grid layer: the cell backgrounds, glyphs, underlines,
      * strikethroughs, cursor and selection composited into a transparent
      * linear texture, independent of the animated image layers. Grid-content
-     * damage (rend_sdl3_damage_grid) re-renders only the damaged rows; a
+     * damage (rend_sdl3_damage_grid) re-renders the damaged rows and their
+     * overhang margins; a
      * grid-affecting UI change (rend_sdl3_invalidate_grid) marks the whole
      * layer. Image/animation damage touches neither, so an animation tick
      * re-blits the layer instead of re-walking every cell. Grow-only and

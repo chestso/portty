@@ -1210,26 +1210,29 @@ static void render_visible_cells(RendererSdl3Data *data, TerminalBackend *term,
     RendCursorShape cursor_shape =
         rend_cursor_shape_of(terminal_get_cursor_shape(term));
 
-    for (int row = row_begin; row < row_end; row++) {
-        int unified_row = row - scroll_offset;
-        TerminalRowIter it;
-
-        // Pass 1: draw all cell backgrounds for this row.
-        if (!populate_only) {
+    // Every cell background and the cursor are drawn before any glyph.
+    // Glyph ink overhangs into the row below, so a background drawn after a
+    // glyph would cover ink from the row above.
+    if (!populate_only) {
+        for (int row = row_begin; row < row_end; row++) {
+            int unified_row = row - scroll_offset;
+            TerminalRowIter it;
             terminal_row_iter_init(&it, term, unified_row, display_cols);
             while (terminal_row_iter_next(&it)) {
                 render_cell_bg(data, row, it.vis_col, it.pres_w, &it.cell);
             }
         }
-        // Pass 1.5: draw cursor (under glyphs). The shape comes from the
+        // Draw the cursor under the glyphs. The shape comes from the
         // engine's DECSCUSR state; the fill color from the OSC 12 state,
         // falling back to the configured cursor color.
-        if (!populate_only && show_cursor && cursor_row == row) {
+        if (show_cursor && cursor_row >= row_begin && cursor_row < row_end) {
+            int unified_row = cursor_row - scroll_offset;
+            TerminalRowIter it;
             terminal_row_iter_init(&it, term, unified_row, display_cols);
             while (terminal_row_iter_next(&it)) {
                 if (it.vt_col == cursor_pos.col) {
                     float cx = (float)(it.vis_col * data->cell_width);
-                    float cy = (float)(row * data->cell_height);
+                    float cy = (float)(cursor_row * data->cell_height);
                     int cw = it.pres_w * data->cell_width;
                     int ch = data->cell_height;
                     Uint8 cr = data->colors.cursor_r;
@@ -1250,6 +1253,12 @@ static void render_visible_cells(RendererSdl3Data *data, TerminalBackend *term,
                 }
             }
         }
+    }
+
+    for (int row = row_begin; row < row_end; row++) {
+        int unified_row = row - scroll_offset;
+        TerminalRowIter it;
+
         // Pass 2: draw glyphs and selection overlays
         terminal_row_iter_init(&it, term, unified_row, display_cols);
         while (terminal_row_iter_next(&it)) {
@@ -2801,10 +2810,11 @@ void rend_sdl3_draw_terminal(RendererSdl3Data *data, TerminalBackend *term,
         display_cols = term_cols;
 
     /* The text grid is cached in a transparent linear layer (grid_target).
-     * Grid-content damage re-renders only the damaged rows; a full
-     * invalidation (or first build / growth) re-renders every row; an
-     * animation tick re-blits the layer untouched. The legacy sRGB fallback
-     * has no float layer and draws the grid fresh in the scene pass. */
+     * Grid-content damage re-renders the damaged rows and their overhang
+     * margins; a full invalidation (or first build / growth) re-renders every
+     * row; an animation tick re-blits the layer untouched. The legacy sRGB
+     * fallback has no float layer and draws the grid fresh in the scene
+     * pass. */
     int out_w = 0, out_h = 0;
     bool have_out = SDL_GetCurrentRenderOutputSize(data->renderer, &out_w, &out_h);
 
@@ -2829,7 +2839,13 @@ void rend_sdl3_draw_terminal(RendererSdl3Data *data, TerminalBackend *term,
         }
 
         if (rebuild) {
-            evicted = populate_atlas(data, term, display_rows, display_cols, cursor_visible, data->scroll.scroll_offset, rb, re);
+            int clear_begin = rb, clear_end = re;
+            int draw_begin = rb, draw_end = re;
+            if (!full_clear) {
+                rend_grid_redraw_ranges(rb, re, display_rows, &clear_begin,
+                                        &clear_end, &draw_begin, &draw_end);
+            }
+            evicted = populate_atlas(data, term, display_rows, display_cols, cursor_visible, data->scroll.scroll_offset, draw_begin, draw_end);
             if (ensure_grid_target(data, out_w, out_h)) {
                 SDL_Texture *prev = SDL_GetRenderTarget(data->renderer);
                 SDL_FlushRenderer(data->renderer);
@@ -2839,13 +2855,20 @@ void rend_sdl3_draw_terminal(RendererSdl3Data *data, TerminalBackend *term,
                 if (full_clear) {
                     SDL_RenderClear(data->renderer);
                 } else {
-                    SDL_FRect clr = { 0, (float)(rb * data->cell_height),
-                                      (float)out_w,
-                                      (float)((re - rb) * data->cell_height) };
-                    SDL_RenderFillRect(data->renderer, &clr);
+                    int band_top = clear_begin * data->cell_height;
+                    int band_bottom = clear_end * data->cell_height;
+                    if (clear_end >= display_rows)
+                        band_bottom = data->grid_h;
+                    SDL_Rect clip = { 0, band_top, data->grid_w, band_bottom - band_top };
+                    SDL_FRect band = { 0.0f, (float)band_top, (float)data->grid_w,
+                                       (float)(band_bottom - band_top) };
+                    SDL_SetRenderClipRect(data->renderer, &clip);
+                    SDL_RenderFillRect(data->renderer, &band);
                 }
-                render_visible_cells(data, term, display_rows, display_cols, cursor_visible, false, data->scroll.scroll_offset, rb, re);
+                render_visible_cells(data, term, display_rows, display_cols, cursor_visible, false, data->scroll.scroll_offset, draw_begin, draw_end);
                 SDL_FlushRenderer(data->renderer);
+                if (!full_clear)
+                    SDL_SetRenderClipRect(data->renderer, NULL);
                 SDL_SetRenderTarget(data->renderer, prev);
                 data->grid_valid = true;
                 data->grid_damage_pending = false;

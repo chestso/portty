@@ -62,6 +62,15 @@ static void test_grid_damage_rows_full_screen(void);
 static void test_grid_damage_rows_partial(void);
 static void test_grid_damage_rows_off_screen(void);
 
+/* Damaged rows to the wider clear and draw ranges used when rebuilding part
+ * of the cached grid layer; the margins carry glyph overhang across rows. */
+static void test_grid_redraw_ranges_middle(void);
+static void test_grid_redraw_ranges_first_row(void);
+static void test_grid_redraw_ranges_last_row(void);
+static void test_grid_redraw_ranges_all_rows(void);
+static void test_grid_redraw_ranges_empty(void);
+static void test_grid_redraw_ranges_one_row_display(void);
+
 /* Fallback route cache — the covering font and its glyph id are resolved
  * once per codepoint. */
 static void test_route_resolved_once_per_codepoint(void);
@@ -289,6 +298,73 @@ static void test_grid_damage_rows_off_screen(void)
     rend_grid_damage_rows(-5, -1, 30, &rb, &re);
     ASSERT_EQ(rb, 0);
     ASSERT_EQ(re, 0);
+}
+
+static void test_grid_redraw_ranges_middle(void)
+{
+    int cb = -1, ce = -1, db = -1, de = -1;
+    rend_grid_redraw_ranges(10, 11, 30, &cb, &ce, &db, &de);
+    ASSERT_EQ(cb, 9);
+    ASSERT_EQ(ce, 12);
+    ASSERT_EQ(db, 8);
+    ASSERT_EQ(de, 13);
+}
+
+static void test_grid_redraw_ranges_first_row(void)
+{
+    int cb = -1, ce = -1, db = -1, de = -1;
+    rend_grid_redraw_ranges(0, 1, 30, &cb, &ce, &db, &de);
+    ASSERT_EQ(cb, 0);
+    ASSERT_EQ(ce, 2);
+    ASSERT_EQ(db, 0);
+    ASSERT_EQ(de, 3);
+}
+
+static void test_grid_redraw_ranges_last_row(void)
+{
+    int cb = -1, ce = -1, db = -1, de = -1;
+    rend_grid_redraw_ranges(29, 30, 30, &cb, &ce, &db, &de);
+    ASSERT_EQ(cb, 28);
+    ASSERT_EQ(ce, 30);
+    ASSERT_EQ(db, 27);
+    ASSERT_EQ(de, 30);
+}
+
+static void test_grid_redraw_ranges_all_rows(void)
+{
+    int cb = -1, ce = -1, db = -1, de = -1;
+    rend_grid_redraw_ranges(0, 30, 30, &cb, &ce, &db, &de);
+    ASSERT_EQ(cb, 0);
+    ASSERT_EQ(ce, 30);
+    ASSERT_EQ(db, 0);
+    ASSERT_EQ(de, 30);
+}
+
+static void test_grid_redraw_ranges_empty(void)
+{
+    int cb = -1, ce = -1, db = -1, de = -1;
+    rend_grid_redraw_ranges(5, 5, 30, &cb, &ce, &db, &de);
+    ASSERT_EQ(cb, 0);
+    ASSERT_EQ(ce, 0);
+    ASSERT_EQ(db, 0);
+    ASSERT_EQ(de, 0);
+
+    // A range whose end precedes its start is empty too.
+    rend_grid_redraw_ranges(7, 4, 30, &cb, &ce, &db, &de);
+    ASSERT_EQ(cb, 0);
+    ASSERT_EQ(ce, 0);
+    ASSERT_EQ(db, 0);
+    ASSERT_EQ(de, 0);
+}
+
+static void test_grid_redraw_ranges_one_row_display(void)
+{
+    int cb = -1, ce = -1, db = -1, de = -1;
+    rend_grid_redraw_ranges(0, 1, 1, &cb, &ce, &db, &de);
+    ASSERT_EQ(cb, 0);
+    ASSERT_EQ(ce, 1);
+    ASSERT_EQ(db, 0);
+    ASSERT_EQ(de, 1);
 }
 
 /* Helper: a letter 'A' trivially falls through the bold/italic cascade. */
@@ -1388,6 +1464,12 @@ int main(int argc, char *argv[])
     RUN_TEST(test_grid_damage_rows_full_screen);
     RUN_TEST(test_grid_damage_rows_partial);
     RUN_TEST(test_grid_damage_rows_off_screen);
+    RUN_TEST(test_grid_redraw_ranges_middle);
+    RUN_TEST(test_grid_redraw_ranges_first_row);
+    RUN_TEST(test_grid_redraw_ranges_last_row);
+    RUN_TEST(test_grid_redraw_ranges_all_rows);
+    RUN_TEST(test_grid_redraw_ranges_empty);
+    RUN_TEST(test_grid_redraw_ranges_one_row_display);
     RUN_TEST(test_downscale_output_fits_cell_box);
     RUN_TEST(test_shrink_factors_small_box);
     RUN_TEST(test_shrink_factors_near_match);

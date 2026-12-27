@@ -1277,6 +1277,46 @@ void rend_grid_damage_rows(int top, int bottom, int display_rows,
     *row_end = end;
 }
 
+void rend_grid_redraw_ranges(int first, int end, int display_rows,
+                             int *clear_begin, int *clear_end,
+                             int *draw_begin, int *draw_end)
+{
+    if (display_rows < 0)
+        display_rows = 0;
+    if (first < 0)
+        first = 0;
+    if (first > display_rows)
+        first = display_rows;
+    if (end < 0)
+        end = 0;
+    if (end > display_rows)
+        end = display_rows;
+
+    int cb = 0, ce = 0, db = 0, de = 0;
+    if (first < end) {
+        cb = first;
+        if (cb > 0)
+            cb--;
+        ce = end;
+        if (ce < display_rows)
+            ce++;
+        db = first;
+        if (db > 0)
+            db--;
+        if (db > 0)
+            db--;
+        de = end;
+        if (de < display_rows)
+            de++;
+        if (de < display_rows)
+            de++;
+    }
+    *clear_begin = cb;
+    *clear_end = ce;
+    *draw_begin = db;
+    *draw_end = de;
+}
+
 void rend_clamp_pixel_to_viewport(int *px, int *py, int viewport_w, int viewport_h)
 {
     if (*px < 0)
