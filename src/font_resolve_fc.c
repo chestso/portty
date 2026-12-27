@@ -15,6 +15,20 @@
 #include <string.h>
 #include <strings.h>
 
+typedef struct
+{
+    FcConfig *config;
+    FcPattern *base_pattern; // scalable, with substitutions and defaults
+} FcResolveData;
+
+// Release a candidate set built for one character. Every added font was
+// referenced for the set, and FcFontSetDestroy releases those references.
+static void fc_candidates_destroy(FcFontSet *set)
+{
+    if (set)
+        FcFontSetDestroy(set);
+}
+
 // True when at least one installed font advertises this exact family name.
 static bool family_is_installed(FcConfig *fc_config, const char *family)
 {
@@ -141,15 +155,37 @@ static bool fc_init(FontResolveBackend *resolve)
         return false;
     }
 
-    resolve->backend_data = fc_config;
+    FcResolveData *data = calloc(1, sizeof(*data));
+    if (!data)
+        return false;
+    FcPattern *base = FcPatternCreate();
+    if (!base) {
+        free(data);
+        return false;
+    }
+    if (!FcPatternAddBool(base, FC_SCALABLE, FcTrue)) {
+        FcPatternDestroy(base);
+        free(data);
+        return false;
+    }
+    FcConfigSubstitute(fc_config, base, FcMatchPattern);
+    FcDefaultSubstitute(base);
+
+    data->config = fc_config;
+    data->base_pattern = base;
+    resolve->backend_data = data;
     return true;
 }
 
 static void fc_destroy(FontResolveBackend *resolve)
 {
     if (resolve->backend_data) {
-        FcFini();
+        FcResolveData *data = (FcResolveData *)resolve->backend_data;
+        if (data->base_pattern)
+            FcPatternDestroy(data->base_pattern);
+        free(data);
         resolve->backend_data = NULL;
+        FcFini();
     }
 }
 
@@ -159,7 +195,10 @@ static int fc_find_font(FontResolveBackend *resolve, FontType type,
     if (!result)
         return -1;
 
-    FcConfig *fc_config = (FcConfig *)resolve->backend_data;
+    FcResolveData *data = (FcResolveData *)resolve->backend_data;
+    if (!data)
+        return -1;
+    FcConfig *fc_config = data->config;
 
     // Initialize result
     result->font_path = NULL;
@@ -257,30 +296,73 @@ static int fc_find_font_for_codepoint(FontResolveBackend *resolve,
     if (!result || !resolve->backend_data)
         return -1;
 
-    FcConfig *fc_config = (FcConfig *)resolve->backend_data;
+    FcResolveData *data = (FcResolveData *)resolve->backend_data;
+    FcConfig *fc_config = data->config;
 
     result->font_path = NULL;
     result->family_name = NULL;
     result->size = 0;
 
-    FcCharSet *cs = FcCharSetCreate();
-    if (!cs)
+    // Collect the system and application fonts whose character set covers
+    // this codepoint, then let fontconfig choose among only those.
+    FcFontSet *candidates = FcFontSetCreate();
+    if (!candidates)
         return -1;
-    FcCharSetAddChar(cs, codepoint);
 
-    FcPattern *pat = FcPatternCreate();
-    if (!pat) {
-        FcCharSetDestroy(cs);
+    FcFontSet *font_sets[2] = {
+        FcConfigGetFonts(fc_config, FcSetSystem),
+        FcConfigGetFonts(fc_config, FcSetApplication),
+    };
+    for (int k = 0; k < 2; k++) {
+        FcFontSet *fonts = font_sets[k];
+        if (!fonts)
+            continue;
+        for (int i = 0; i < fonts->nfont; i++) {
+            FcCharSet *font_cs = NULL;
+            if (FcPatternGetCharSet(fonts->fonts[i], FC_CHARSET, 0, &font_cs) !=
+                    FcResultMatch ||
+                !font_cs)
+                continue;
+            if (!FcCharSetHasChar(font_cs, codepoint))
+                continue;
+            FcPatternReference(fonts->fonts[i]);
+            if (!FcFontSetAdd(candidates, fonts->fonts[i])) {
+                FcPatternDestroy(fonts->fonts[i]);
+                fc_candidates_destroy(candidates);
+                return -1;
+            }
+        }
+    }
+
+    if (candidates->nfont == 0) {
+        vlog("No font found containing U+%04X\n", codepoint);
+        fc_candidates_destroy(candidates);
         return -1;
     }
-    FcPatternAddCharSet(pat, FC_CHARSET, cs);
-    FcPatternAddBool(pat, FC_SCALABLE, FcTrue);
 
-    FcConfigSubstitute(fc_config, pat, FcMatchPattern);
-    FcDefaultSubstitute(pat);
+    FcPattern *pat = FcPatternDuplicate(data->base_pattern);
+    if (!pat) {
+        fc_candidates_destroy(candidates);
+        return -1;
+    }
+    FcCharSet *cs = FcCharSetCreate();
+    if (!cs || !FcCharSetAddChar(cs, codepoint)) {
+        if (cs)
+            FcCharSetDestroy(cs);
+        FcPatternDestroy(pat);
+        fc_candidates_destroy(candidates);
+        return -1;
+    }
+    if (!FcPatternAddCharSet(pat, FC_CHARSET, cs)) {
+        FcCharSetDestroy(cs);
+        FcPatternDestroy(pat);
+        fc_candidates_destroy(candidates);
+        return -1;
+    }
+    FcCharSetDestroy(cs);
 
     FcResult fc_result;
-    FcPattern *match = FcFontMatch(fc_config, pat, &fc_result);
+    FcPattern *match = FcFontSetMatch(fc_config, &candidates, 1, pat, &fc_result);
     int ret = -1;
 
     if (match) {
@@ -308,13 +390,16 @@ static int fc_find_font_for_codepoint(FontResolveBackend *resolve,
     }
 
     FcPatternDestroy(pat);
-    FcCharSetDestroy(cs);
+    fc_candidates_destroy(candidates);
     return ret;
 }
 
 static void fc_list_monospace(FontResolveBackend *resolve)
 {
-    FcConfig *fc_config = (FcConfig *)resolve->backend_data;
+    if (!resolve || !resolve->backend_data)
+        return;
+    FcResolveData *data = (FcResolveData *)resolve->backend_data;
+    FcConfig *fc_config = data->config;
 
     // List all installed fonts, then filter to monospace
     FcPattern *pat = FcPatternCreate();
