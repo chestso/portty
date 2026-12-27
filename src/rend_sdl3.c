@@ -493,6 +493,8 @@ bool rend_sdl3_init(RendererSdl3Data *data, SDL_Window *window_handle,
     data->bg_float_failed = false;
     data->bg_pixels = NULL;
     data->bg_pixels_cap = 0;
+    data->row_cells = NULL;
+    data->row_cells_cap = 0;
     data->linear_target = NULL;
     data->linear_w = 0;
     data->linear_h = 0;
@@ -618,6 +620,9 @@ void rend_sdl3_destroy(RendererSdl3Data *data)
     free(data->bg_pixels);
     data->bg_pixels = NULL;
     data->bg_pixels_cap = 0;
+    free(data->row_cells);
+    data->row_cells = NULL;
+    data->row_cells_cap = 0;
 
     // Destroy linear-light render target
     if (data->linear_target) {
@@ -942,6 +947,62 @@ static bool bg_texture_ensure(RendererSdl3Data *data, int cols, int rows)
     return true;
 }
 
+// Make sure the row array can hold `count` cells. The iterator produces at
+// most display_cols entries for a row, however narrow or wide the stored row
+// is after a resize.
+static bool row_cells_ensure(RendererSdl3Data *data, int count)
+{
+    if (count <= 0)
+        return false;
+    if (data->row_cells_cap >= count)
+        return true;
+    RendRowCell *grown = realloc(data->row_cells, (size_t)count * sizeof(*grown));
+    if (!grown) {
+        vlog("Row cells: allocation for %d columns failed\n", count);
+        return false;
+    }
+    data->row_cells = grown;
+    data->row_cells_cap = count;
+    return true;
+}
+
+// Fill the reusable row array from one iterator walk and report whether the
+// row uses any underline, strikethrough or overline. Returns the number of
+// cells produced.
+static int fill_row_cells(RendererSdl3Data *data, TerminalBackend *term,
+                          int unified_row, int display_cols,
+                          bool *has_underline, bool *has_strikethrough,
+                          bool *has_overline)
+{
+    if (has_underline)
+        *has_underline = false;
+    if (has_strikethrough)
+        *has_strikethrough = false;
+    if (has_overline)
+        *has_overline = false;
+    if (!row_cells_ensure(data, display_cols))
+        return 0;
+
+    TerminalRowIter it;
+    terminal_row_iter_init(&it, term, unified_row, display_cols);
+    RendRowCell *cells = data->row_cells;
+    int n = 0;
+    while (n < data->row_cells_cap && terminal_row_iter_next(&it)) {
+        RendRowCell *rc = &cells[n++];
+        rc->vt_col = it.vt_col;
+        rc->vis_col = it.vis_col;
+        rc->pres_w = it.pres_w;
+        rc->cell = it.cell;
+        if (has_underline && it.cell.attrs.underline)
+            *has_underline = true;
+        if (has_strikethrough && it.cell.attrs.strikethrough)
+            *has_strikethrough = true;
+        if (has_overline && it.cell.attrs.overline)
+            *has_overline = true;
+    }
+    return n;
+}
+
 // Draw the cell backgrounds of rows [row_begin, row_end) as one texture, one
 // texel per cell. The buffer is filled and uploaded immediately before the
 // draw so each grid (main terminal, panel content, pager) shows its own
@@ -973,22 +1034,24 @@ static void render_backgrounds(RendererSdl3Data *data, TerminalBackend *term,
     memset(pixels, 0, buffer_bytes);
     for (int row = row_begin; row < row_end; row++) {
         int unified_row = row - scroll_offset;
-        TerminalRowIter it;
-        terminal_row_iter_init(&it, term, unified_row, display_cols);
+        int cell_count = fill_row_cells(data, term, unified_row, display_cols,
+                                        NULL, NULL, NULL);
+        const RendRowCell *cells = data->row_cells;
         uint8_t *line = pixels + (size_t)(row - row_begin) * (size_t)cols * 4u;
-        while (terminal_row_iter_next(&it)) {
-            if (it.cell.bg.is_default)
+        for (int i = 0; i < cell_count; i++) {
+            const RendRowCell *rc = &cells[i];
+            if (rc->cell.bg.is_default)
                 continue;
-            int width = it.pres_w > 0 ? it.pres_w : 1;
-            int first = it.vis_col < 0 ? 0 : it.vis_col;
-            int last = it.vis_col + width;
+            int width = rc->pres_w > 0 ? rc->pres_w : 1;
+            int first = rc->vis_col < 0 ? 0 : rc->vis_col;
+            int last = rc->vis_col + width;
             if (last > cols)
                 last = cols; // a wide cell stops at the last column
             for (int col = first; col < last; col++) {
                 uint8_t *p = line + (size_t)col * 4u;
-                p[0] = it.cell.bg.r;
-                p[1] = it.cell.bg.g;
-                p[2] = it.cell.bg.b;
+                p[0] = rc->cell.bg.r;
+                p[1] = rc->cell.bg.g;
+                p[2] = rc->cell.bg.b;
                 p[3] = 255;
             }
         }
@@ -1474,32 +1537,41 @@ static void render_visible_cells(RendererSdl3Data *data, TerminalBackend *term,
 
     for (int row = row_begin; row < row_end; row++) {
         int unified_row = row - scroll_offset;
-        TerminalRowIter it;
+        bool has_underline = false;
+        bool has_strikethrough = false;
+        bool has_overline = false;
+        int cell_count = fill_row_cells(data, term, unified_row, display_cols,
+                                        &has_underline, &has_strikethrough,
+                                        &has_overline);
+        const RendRowCell *cells = data->row_cells;
 
         // Pass 2: draw glyphs and selection overlays
-        terminal_row_iter_init(&it, term, unified_row, display_cols);
-        while (terminal_row_iter_next(&it)) {
+        for (int i = 0; i < cell_count; i++) {
+            const RendRowCell *rc = &cells[i];
             // Skip foreground rendering for invisible text (SGR 8)
-            if (!it.cell.attrs.invis) {
+            if (!rc->cell.attrs.invis) {
                 bool under_block_cursor = show_cursor && cursor_row == row &&
                                           cursor_shape == CURSOR_SHAPE_BLOCK &&
-                                          it.vt_col == cursor_pos.col;
-                render_cell(data, term, row, it.vt_col, it.vis_col, it.pres_w,
-                            &it.cell, populate_only, under_block_cursor);
+                                          rc->vt_col == cursor_pos.col;
+                render_cell(data, term, row, rc->vt_col, rc->vis_col, rc->pres_w,
+                            &rc->cell, populate_only, under_block_cursor);
             }
         }
+        if (populate_only)
+            continue;
+
         // Pass 3: draw underlines as continuous spans across consecutive cells
-        if (!populate_only) {
-            terminal_row_iter_init(&it, term, unified_row, display_cols);
+        if (has_underline) {
             int vis_run_start = -1;
             int vis_run_end = 0;
             unsigned int run_style = 0;
             Uint8 run_r = 0, run_g = 0, run_b = 0;
-            while (terminal_row_iter_next(&it)) {
-                unsigned int cs = it.cell.attrs.underline;
-                Uint8 cr = it.cell.ul_color.is_default ? data->colors.underline_r : it.cell.ul_color.r;
-                Uint8 cg = it.cell.ul_color.is_default ? data->colors.underline_g : it.cell.ul_color.g;
-                Uint8 cb = it.cell.ul_color.is_default ? data->colors.underline_b : it.cell.ul_color.b;
+            for (int i = 0; i < cell_count; i++) {
+                const RendRowCell *rc = &cells[i];
+                unsigned int cs = rc->cell.attrs.underline;
+                Uint8 cr = rc->cell.ul_color.is_default ? data->colors.underline_r : rc->cell.ul_color.r;
+                Uint8 cg = rc->cell.ul_color.is_default ? data->colors.underline_g : rc->cell.ul_color.g;
+                Uint8 cb = rc->cell.ul_color.is_default ? data->colors.underline_b : rc->cell.ul_color.b;
                 bool same_run = (run_style != 0 && cs == run_style && cr == run_r &&
                                  cg == run_g && cb == run_b);
                 if (run_style != 0 && !same_run) {
@@ -1508,28 +1580,28 @@ static void render_visible_cells(RendererSdl3Data *data, TerminalBackend *term,
                     run_style = 0;
                 }
                 if (cs != 0 && run_style == 0) {
-                    vis_run_start = it.vis_col;
+                    vis_run_start = rc->vis_col;
                     run_style = cs;
                     run_r = cr;
                     run_g = cg;
                     run_b = cb;
                 }
-                vis_run_end = it.vis_col + it.pres_w;
+                vis_run_end = rc->vis_col + rc->pres_w;
             }
             if (run_style != 0)
                 flush_underline_run(data, row, vis_run_start, vis_run_end,
                                     run_style, run_r, run_g, run_b);
         }
         // Pass 4: draw strikethroughs as continuous spans across consecutive cells
-        if (!populate_only) {
-            terminal_row_iter_init(&it, term, unified_row, display_cols);
+        if (has_strikethrough) {
             int vis_run_start = -1;
             int vis_run_end = 0;
             bool in_run = false;
             Uint8 run_r = 0, run_g = 0, run_b = 0;
-            while (terminal_row_iter_next(&it)) {
-                bool cs = it.cell.attrs.strikethrough;
-                Uint8 cr = it.cell.fg.r, cg = it.cell.fg.g, cb = it.cell.fg.b;
+            for (int i = 0; i < cell_count; i++) {
+                const RendRowCell *rc = &cells[i];
+                bool cs = rc->cell.attrs.strikethrough;
+                Uint8 cr = rc->cell.fg.r, cg = rc->cell.fg.g, cb = rc->cell.fg.b;
                 bool same_run = in_run && cs && cr == run_r && cg == run_g && cb == run_b;
                 if (in_run && !same_run) {
                     flush_strike_run(data, row, vis_run_start, vis_run_end, run_r,
@@ -1537,28 +1609,28 @@ static void render_visible_cells(RendererSdl3Data *data, TerminalBackend *term,
                     in_run = false;
                 }
                 if (cs && !in_run) {
-                    vis_run_start = it.vis_col;
+                    vis_run_start = rc->vis_col;
                     in_run = true;
                     run_r = cr;
                     run_g = cg;
                     run_b = cb;
                 }
-                vis_run_end = it.vis_col + it.pres_w;
+                vis_run_end = rc->vis_col + rc->pres_w;
             }
             if (in_run)
                 flush_strike_run(data, row, vis_run_start, vis_run_end, run_r,
                                  run_g, run_b);
         }
         // Pass 5: draw overlines as continuous spans across consecutive cells
-        if (!populate_only) {
-            terminal_row_iter_init(&it, term, unified_row, display_cols);
+        if (has_overline) {
             int vis_run_start = -1;
             int vis_run_end = 0;
             bool in_run = false;
             Uint8 run_r = 0, run_g = 0, run_b = 0;
-            while (terminal_row_iter_next(&it)) {
-                bool cs = it.cell.attrs.overline;
-                Uint8 cr = it.cell.fg.r, cg = it.cell.fg.g, cb = it.cell.fg.b;
+            for (int i = 0; i < cell_count; i++) {
+                const RendRowCell *rc = &cells[i];
+                bool cs = rc->cell.attrs.overline;
+                Uint8 cr = rc->cell.fg.r, cg = rc->cell.fg.g, cb = rc->cell.fg.b;
                 bool same_run = in_run && cs && cr == run_r && cg == run_g && cb == run_b;
                 if (in_run && !same_run) {
                     flush_overline_run(data, row, vis_run_start, vis_run_end, run_r,
@@ -1566,13 +1638,13 @@ static void render_visible_cells(RendererSdl3Data *data, TerminalBackend *term,
                     in_run = false;
                 }
                 if (cs && !in_run) {
-                    vis_run_start = it.vis_col;
+                    vis_run_start = rc->vis_col;
                     in_run = true;
                     run_r = cr;
                     run_g = cg;
                     run_b = cb;
                 }
-                vis_run_end = it.vis_col + it.pres_w;
+                vis_run_end = rc->vis_col + rc->pres_w;
             }
             if (in_run)
                 flush_overline_run(data, row, vis_run_start, vis_run_end, run_r,

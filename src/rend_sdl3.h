@@ -87,6 +87,15 @@ typedef struct LottieCacheEntry
     bool ready;          /* texture holds the frame `raster_rev` names */
 } LottieCacheEntry;
 
+// One row-iterator result for the renderer's reusable per-row cell array.
+typedef struct
+{
+    int vt_col;
+    int vis_col;
+    int pres_w;
+    TerminalCell cell;
+} RendRowCell;
+
 typedef struct RendererSdl3Data
 {
     SDL_Renderer *renderer;
@@ -192,6 +201,11 @@ typedef struct RendererSdl3Data
     bool bg_float_failed;
     uint8_t *bg_pixels;
     size_t bg_pixels_cap;
+
+    /* Reusable row-walk snapshot, refilled for each row and never kept
+     * across frames. */
+    RendRowCell *row_cells;
+    int row_cells_cap;
 
     /* Persistent host staging for texture uploads (see rend_sdl3_upload.h). */
     RendGpuUpload upload;
