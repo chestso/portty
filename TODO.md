@@ -249,3 +249,108 @@ modification of all erase operations to check it.
 ### SGR font selection (10-19)
 
 The cell fields exist but neither end of the pipeline uses them — see §2.
+
+---
+
+## 4. Verify GPU sRGB textures on other backends, then remove the Lottie decode shader
+
+Lottie frames prefer an `R8G8B8A8_UNORM_SRGB` GPU texture (`UPLOAD_SRGB8_GPU`)
+wrapped by an `RGBA32` / `SRGB_LINEAR` SDL texture, the same upload path native
+images use, so the sampler decodes every texel to linear light. Where the GPU
+format is unsupported or creation fails for an entry, Lottie falls back to an
+8-bit sRGB upload decoded at draw time by `src/shaders/srgb8_decode.frag.glsl`
+(`UPLOAD_SRGB8_DECODE`, `rend_decode_shader_*`, disabled with
+`PORTTY_LOTTIE_SHADER=0`), and then to an `RGBA16F` CPU-linearised staging
+upload.
+
+Only NVIDIA's proprietary Vulkan driver (620.70.06 on an RTX 4060) has been
+exercised. The decode shader, its lookup table and `PORTTY_LOTTIE_SHADER` stay
+as the fallback until the GPU sRGB path is confirmed elsewhere.
+
+### Verification still to do
+
+- Run on Mesa Vulkan (RADV and ANV), macOS Metal and Windows Direct3D 12.
+- `portty -v` should report `Image upload: 8-bit sRGB, GPU sRGB decode`. If it
+  reports `8-bit sRGB, RGBA16F fallback`, record the GPU, driver and renderer
+  and why `SDL_GPUTextureSupportsFormat` rejected
+  `R8G8B8A8_UNORM_SRGB` for sampling.
+- Compare an animated Lottie on the GPU sRGB path against the draw-time shader
+  path and the `UPLOAD_LINEAR16F` staging path (force `gpu_srgb_decode` false;
+  add `PORTTY_LOTTIE_SHADER=0` to reach 16-bit): captures should match within
+  one 8-bit level.
+- Exercise resize, display-scale changes, two animated Lotties and an entry
+  whose GPU texture creation fails, so the per-entry `gpu_failed` fallback and
+  mixed-format cache are covered.
+
+### Removal once verified
+
+- Drop `UPLOAD_SRGB8_DECODE` from `src/rend_sdl3.h` and its handling in
+  `upload_texture_create`, `lottie_upload_mode`, `lottie_texture_for`,
+  `lottie_sink_begin` and `render_lottie_layer`; `lottie_upload_mode` then
+  falls straight from `UPLOAD_SRGB8_GPU` to `UPLOAD_LINEAR16F`.
+- Drop `RendDecodeShader` and `rend_decode_shader_*` from
+  `src/rend_sdl3_shader.{c,h}`, the `lottie_decode` field with its creation and
+  destruction in `src/rend_sdl3.c`, the `PORTTY_LOTTIE_SHADER` handling and
+  `rend_linear_upload_lut` (plus its test in `tests/test_rend_common.c`).
+- Drop `src/shaders/srgb8_decode.frag.glsl`, the generated
+  `src/shaders/srgb8_decode_frag_spv.h`, their rules in `src/Makefile.am`, the
+  header-generator mention in `build-aux/descriptions.tsv`, and `sRGB8 decode`
+  in the `src/rend_sdl3_shader.c` description there.
+- Update the Lottie upload paragraph in `ARCHITECTURE.md`.
+
+---
+
+## 5. Renderer follow-ups
+
+Smaller items noticed while building the cluster route and the image pipeline.
+None blocks anything; pick one up if it matters to a workload you care about.
+
+### Mixed clusters draw from a single face
+
+A HarfBuzz cluster that mixes codepoints covered by different fallback fonts is
+drawn from the single best face for the whole cluster, including its combining
+marks. Splitting it into per-codepoint runs needs the cluster indices from
+shaping, but `ft_render_shaped` in `src/font_ft.c` drops them before the
+renderer can split the cluster.
+
+### Fallback font pool size
+
+`REND_MAX_LOADED_FALLBACKS` in `src/rend_common.h` is 24, so a session keeps at
+most 24 distinct fallback font files loaded (eviction drops the oldest; glyphs
+already in the atlas stay). One mixed-script measurement touched 18 distinct
+files, each loading once. Revisit the cap if a workload resolves many more
+scripts than that.
+
+### Thai cluster test input
+
+`tests/test-thai-clusters.sh` uses repeated ว+ั clusters rather than a natural
+Thai phrase. With a phrase, a vanished cluster removes only about 7% of the
+marks' ink, below the test's 0.75 threshold, so the threshold or the phrase
+needs rethinking before the test can use realistic text.
+
+### Should raster image decoding move from coffer to portty?
+
+Open question, no decision yet.
+
+Coffer currently decodes sixel, iTerm2 and kitty raster payloads (stb_image
+plus a hand-written TIFF fallback), retains the RGBA pixels in its image store
+and exposes them through `CfrImage`. Portty consumes the decoded pixels for
+texture upload and minification. Lottie rasterization is host-side because it
+depends on device resolution and presentation time.
+
+Points to settle before changing the boundary:
+
+- Coffer needs intrinsic dimensions synchronously during parsing: kitty `f=100`
+  carries its size in the PNG, and iTerm2 scaling uses the native size. Decoded
+  images also take part in cursor advance, placements, scrolling, alt-screen
+  lifetime, eviction and protocol replies.
+- Moving decoding into the host needs either a synchronous host decoder callback
+  during parsing or a redesign of image ownership. A headless coffer host must
+  still decode or explicitly decline.
+- Coffer uses the same library for kitty `o=z` inflate and has no other
+  external codec dependencies today.
+- Portty's own PNG needs (embedded icon, screendump, COLR debug dumps) are
+  separate from terminal image protocols; SDL3 3.4 provides PNG load/save
+  without libpng.
+- FreeType's libpng-backed PNG support is needed for sbix/CBDT colour emoji and
+  is independent of this boundary.
