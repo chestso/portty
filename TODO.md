@@ -4,75 +4,217 @@
 
 ## 0. Variable Font Axes
 
-The variation axis infrastructure is fully implemented: `cache_mm_var()` caches axis
-metadata, `ft_set_variation_axis()` / `ft_set_variation_axes()` set values, and
-`apply_font_variations()` applies per-style overrides. The `wght` axis is used for bold,
-and `ital`/`slnt` axes are used for italic rendering. Remaining work is to wire up
-additional axes at the application level.
+`cache_mm_var()` caches every axis in the face's `fvar` table (tag, min,
+default, max, current), and `ft_set_variation_axis()` /
+`ft_set_variation_axes()` apply coordinates to FreeType and refresh
+HarfBuzz. The application drives only `wght` for bold and `ital`/`slnt` for
+italic rendering; no config key or UI sets an axis value. Every other axis
+stays at the font's default.
 
-### Optical Size (opsz)
+### Axis survey (December 2026)
 
-**Range:** 6pt to 144pt
-**Use Case:** Optimize rendering for different font sizes. Small terminals get more open spacing, large terminals get finer details.
+Counts are from Fontsource's API (3,227 families, 856 variable, 64 of them
+variable monospace); Google Fonts metadata (1,961 families, 567 variable)
+gives the same picture. The local system has 58 variable faces (55 `wght`,
+2 `opsz`, 1 `wdth`). "Variable monos" means Fontsource's `monospace`
+category; commercial and system fonts were checked separately.
 
-```c
-void set_optical_size(FtFontData *ft_data, float font_size_pt) {
-    ft_set_axis_value(ft_data, "opsz", font_size_pt);
-}
-```
+Supported today: `wght` is on 827/856 variable fonts and 61/64 variable
+monos; `slnt` is on 37/856 and 5/64 (`ital` is usually a separate style or
+file and is not in Fontsource's axis list). Both are only used as style
+switches, not as configurable values.
 
-### Grade (GRAD)
+Unsupported axes, in rough order of terminal relevance:
 
-**Range:** -200 to 200
-**Use Case:** Adjust weight without changing metrics (for accessibility). User preference for "high contrast mode" without changing cell sizes.
+| Axis                  | Kind       | All variable |     Variable monos | Value for portty                                                           |
+| --------------------- | ---------- | -----------: | -----------------: | -------------------------------------------------------------------------- |
+| `wdth`                | registered |  139 (16.2%) |         13 (20.3%) | **Highest.** One in five variable monos has it. Changes cell advance.      |
+| `opsz`                | registered |    73 (8.5%) |           2 (3.1%) | Low for free monos, high for system/proportional fonts; automatic by spec. |
+| `GRAD`                | foundry    |    11 (1.3%) |                  0 | No variable mono has it in Fontsource or Google Fonts. No metric change.   |
+| `MONO`                | foundry    |     2 (0.2%) |           1 (1.6%) | Niche: makes a proportional VF monospaced.                                 |
+| `SPCG`                | foundry    |     3 (0.4%) |           2 (3.1%) | iA Writer letter-spacing axis; changes metrics.                            |
+| `ROND`                | foundry    |    13 (1.5%) |           1 (1.6%) | Aesthetic; Kode Mono is the only mono.                                     |
+| `YTDE`                | foundry    |     3 (0.4%) |           1 (1.6%) | Descender depth; vertical metrics.                                         |
+| `CASL`, `CRSV`        | foundry    |        1, 14 |                  0 | Recursive and Bitcount; stylistic.                                         |
+| 65 other foundry tags | foundry    |    1–19 each | 2 (`SCRL`, `DANC`) | Display, modular and parametric long tail.                                 |
 
-```c
-void adjust_for_readability(FtFontData *ft_data, int grade) {
-    ft_set_axis_value(ft_data, "GRAD", (float)grade);
-}
-```
+The variable monos that carry each unsupported axis are:
 
-### Custom Axes
+- `wdth`: Datatype (50–150), Inconsolata (50–200), Kode Mono (75–125),
+  League Mono (50–200), M PLUS Code Latin / M PLUS CodeLIG Latin (100–125),
+  Martian Mono (75–112.5), Monaspace Argon/Krypton/Neon/Xenon (100–125),
+  Noto Sans Mono (62.5–100), Proxy Mono (100–150).
+- `opsz`: Ans Mono (8–144, default 8) and Ans Mono Scroll (also `SCRL`
+  −8..8). Commercial monos with `opsz` are Pangea Mono, Gimlet Sans Mono and
+  the 00 Hypertext / 00 Quatorze variable fonts (see below).
+- `SPCG`: iA Writer Duo and iA Writer Mono. `ROND`: Kode Mono. `MONO`:
+  Sono (default 1). `YTDE`: Sudo. `SCRL`: Ans Mono Scroll. `DANC`:
+  Dancing Peoples Mono.
 
-Support for font-specific axes (e.g., "ROND" for roundness, "SOFT" for softness).
+There are 72 distinct foundry-defined tags in Fontsource's variable fonts;
+38 appear in a single family. The long tail covers the remaining 65: Roboto
+Flex's parametric `XTRA`, `XOPQ`, `YOPQ`, `YTLC`, `YTUC`, `YTAS`, `YTFI`;
+Kerberos's `YTLC`; Bitcount's `ELSH`, `ELXP`, `SZP1`/`SZP2`, `XPN1`/`XPN2`,
+`YPN1`/`YPN2`; PocketGull's 13 custom axes; and one-off display/effect axes
+such as `BLED`, `SCAN`, `FILL`, `FLAR`, `SOFT`, `WONK`, `SHRP`, `MORF`,
+`BLUR`, `XROT`, `YROT`, `YEAR`, `SHLN`, `EDPT`, `EHLT`, `INFM`, `BNCE`,
+`SPAC`, `NEGA`, `ENLA`, `GEOM`, `CTRS`.
 
-```c
-bool ft_set_custom_axis(FtFontData *ft_data, uint32_t tag, float value) {
-    for (int i = 0; i < ft_data->num_axes; i++) {
-        if (ft_data->axes[i].tag == tag) {
-            if (value < ft_data->axes[i].min_value ||
-                value > ft_data->axes[i].max_value) {
-                return false;
-            }
+### Width (`wdth`)
 
-            ft_data->axes[i].current_value = value;
+Registered axis. Values are a percentage of normal width (100 is required
+for the "Regular" instance; valid values are > 0), so it changes glyph
+proportions **and the advance width**: the terminal cell width and column
+count must be recomputed after changing it.
 
-            FT_Fixed *coords = build_coordinate_array(ft_data);
-            FT_Set_Var_Design_Coordinates(ft_data->ft_face, ft_data->num_axes, coords);
-            hb_ft_font_changed(ft_data->hb_font);
-            free(coords);
+Highest relevance among the unset axes: 13/64 variable monos carry it, plus
+system/proportional faces such as Bahnschrift (Windows) and SF Pro (macOS).
+A `wdth` setting (or `font_width = 90` convenience key) would let a user fit
+more columns or pick a wider mono without switching fonts. Start with a
+startup-time value; if it is made runtime-changeable, invalidate the glyph
+atlas and re-layout the grid after the new cell width is known.
 
-            return true;
-        }
-    }
-    return false;
-}
-```
+Local test fonts: Inconsolata (`wdth` 50–200) and Noto Sans Mono (`wdth`
+62.5–100).
+
+### Optical Size (`opsz`)
+
+Registered axis. The scale is text size in typographic points (> 0); the
+spec recommends a regular value in the range 10–16 and says automatic
+selection should use the displayed point size at 100% zoom, clamp to the
+font's own min/max, and remain overridable. There is no universal 6–144
+range: Adwaita Sans is 14–32, Inter 14–32, DM Sans 9–40, Roboto Flex 8–144,
+Ans Mono 8–144, Playfair 5–1200, Segoe UI Variable 8–36, Sitka 6–27.5,
+SF Pro 17–96, New York 12–256, SF Arabic 17–80.
+
+For monospace fonts the value is limited: only Ans Mono / Ans Mono Scroll
+are free monos with `opsz`; the commercial ones found are:
+
+- Pangea Mono / Pangea Mono Text (Fontwerk, November 2026): `wght` + `opsz`;
+  `opsz` carries the split between the 560-unit Mono and 600-unit Mono Text
+  advances, so it changes cell width.
+- Gimlet Sans Mono (Beta) (DJR, October 2025): the Gimlet Sans optical axis
+  (8–48) with all optical sizes monospaced.
+- 00 Hypertext Variable / 00 Quatorze Variable (D0UBLE ZER0): `MONO` 0–1
+  plus `opsz` 6–24; only monospaced when `MONO=1`.
+
+For proportional fonts it is common (73/856 variable fonts overall) and
+includes local Adwaita Sans, the Windows 11 system fonts Segoe UI Variable
+and Sitka, and Apple's SF Pro, New York and SF Arabic. A small auto rule
+would therefore benefit a user who sets a system proportional face, even if
+it does nothing for the typical coding mono. Test with Ans Mono (free mono)
+and local Adwaita Sans (proportional).
+
+### Grade (`GRAD`)
+
+Foundry-defined axis (not in the OpenType registry). It changes typographic
+color without changing advances, line breaks or layout, so it is an
+accessibility/dark-mode control that needs no relayout. The Google axis
+registry's general scale is −1000..1000 with default 0, but real ranges are
+font-specific: Roboto Flex −200..150, Roboto Serif −50..100, Google Sans
+−50..200, Material Symbols −50..200, Kerberos −50..100, Elstob 0..1, Signika
+−30..0, Sutasoma −100..0. Treat the value as a float and read the range from
+`fvar`; do not hard-code −200..200.
+
+Prevalence is 11/856 variable fonts (1.3%) and **0/64 variable monos** in
+Fontsource; Google Fonts has four (`GRAD` appears in Google Sans, Roboto
+Flex, Roboto Serif and Signika). None of the usual terminal monos has it, so
+it does little for portty's default font today. It is cheap to support and
+fits a generic axis key; a dedicated `grade =` key is optional until a mono
+with `GRAD` appears.
+
+### Monospace (`MONO`)
+
+Foundry-defined toggle: 0 is proportional, 1 is monospaced. Seen in Recursive
+and Sono (Fontsource), Google Sans Code (Google Fonts) and the commercial 00
+Hypertext / 00 Quatorze variable fonts. Only Sono is a mono by default
+(default 1); the others let one file cover both. For a terminal, whose font
+is already monospace, the value is low; it only avoids needing a separate
+mono sibling if someone wants a proportional family's fixed-width forms.
+Setting it changes advances, so use the same metric refresh as `wdth`; a
+generic axis key is enough.
+
+### Custom and parametric axes
+
+The remaining tags are stylistic or low-level controls specific to one or a
+few families:
+
+- `SPCG` (iA Writer Duo/Mono/Quattro): spacing axis; the only mono-specific
+  spacing control found. Changes advances.
+- `ROND` (Allo, Doto, Google Sans Flex, Inrond, Kode Mono, Material
+  Symbols): roundness; only Kode Mono is monospaced.
+- `YTDE` (Sudo, Sudo UI, Roboto Flex): descender depth; changes vertical
+  metrics. `YTLC` (Kerberos, Nunito Sans, Roboto Flex) and Roboto Flex's
+  other parametric axes (`XTRA`, `XOPQ`, `YOPQ`, `YTUC`, `YTAS`, `YTFI`)
+  similarly control stroke, counter and vertical metrics.
+- `CASL`, `CRSV` (Recursive; `CRSV` also in Bitcount): casual and cursive
+  style switches.
+- `SCRL` (Ans Mono Scroll) and `DANC` (Dancing Peoples Mono): experimental
+  mono effects.
+
+Individually these are not worth a dedicated config key or UI. A generic
+tag/value setting covers them all, and any axis that changes advances or
+vertical metrics (`SPCG`, `MONO`, `YTLC`, `YTDE`, etc.) must trigger the
+same metric/atlas refresh as `wdth` and `opsz`.
 
 ### Configuration Interface
 
-Font axis settings would extend the existing `portty.conf` config file (parsed by
-`portty_conf.h/c`). Example additions:
+Font axis settings extend the existing `portty.conf` config file (parsed by
+`portty_conf.h/c`). Prefer one generic, repeatable key plus convenience
+names for the two axes with real terminal demand:
 
 ```ini
 font = Cascadia Code-14
-optical_size = auto
-grade = 0
+
+# Generic axis setting: repeatable; unknown tags in a face are ignored.
+font_axis = wdth 90
+font_axis = GRAD 40
+
+# Registered-axis conveniences
+optical_size = auto      # auto | off | <number>; clamp to the face's fvar range
+font_width = 100         # wdth percentage
 
 # Per-style overrides
 bold_weight = 700
 italic_slant = -12
 ```
+
+`optical_size = auto` should use the configured point size when the face has
+`opsz`, clamp to the cached min/max, and leave the axis at its default when
+`off` or absent. Generic `font_axis` values should be clamped to the cached
+range as well and applied to every loaded style face that has the tag.
+
+Implementation notes:
+
+- `ft_set_variation_axis()` currently does not clamp values or distinguish an
+  unknown tag from a failed set; add a clamp against the cached
+  `min_value`/`max_value` and a vlog for missing tags. `ft_set_variation_axes()`
+  takes positional coordinates and is not enough for tag-based config.
+- Style emphasis currently overwrites `wght` (bold) and `ital`/`slnt`
+  (italic) on load and on `set_style_emphasis()`; configured values
+  (`bold_weight`, `italic_slant`, generic `font_axis`) must be merged after
+  or with those paths rather than being reset.
+- Cache invalidation: after any axis change, refresh cached `FontMetrics`
+  (cell width/height, ascent/descent), the glyph atlas and layout when the
+  axis can change advances or vertical metrics; do not assume variations only
+  change outlines.
+- Fallback faces have their own `fvar` ranges and may lack a configured tag;
+  decide and document whether `font_axis` applies to fallback faces or only
+  to the primary styles.
+
+### Priority
+
+1. Generic `font_axis = TAG VALUE` with clamping and metric invalidation.
+   This covers `GRAD`, `MONO`, `ROND`, `SPCG` and the long tail, and makes
+   `wdth` and `opsz` trivial to add on top.
+2. `opsz` with `auto` selection and override. Small and spec-defined; test
+   with Ans Mono and Adwaita Sans, and watch metric-changing monos.
+3. `wdth` (`font_width`) as a named convenience; the highest mono demand,
+   but it requires cell-width recomputation and relayout.
+4. `bold_weight` and `italic_slant` overrides, merged with the existing
+   bold/italic style paths.
+5. No dedicated UI for `GRAD`, `MONO` or stylistic axes until a terminal
+   font makes the case; the generic key already exposes them.
 
 ---
 
